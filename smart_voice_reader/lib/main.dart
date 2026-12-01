@@ -79,7 +79,7 @@ class DocumentImporter {
         ArchiveFile? body;
         for (final f in zip.files) { if (f.name == 'word/document.xml') body = f; }
         if (body == null) throw const FormatException('متن DOCX پیدا نشد.');
-        final xml = XmlDocument.parse(utf8.decode(body.content as List<int>));
+        final xml = XmlDocument.parse(utf8.decode(body.readBytes()!));
         final paragraphs = <String>[];
         for (final p in xml.descendants.whereType<XmlElement>()) {
           if (p.name.local != 'p') continue;
@@ -93,11 +93,11 @@ class DocumentImporter {
         for (final f in zip.files) { if (f.isFile) files[f.name.replaceAll('\\', '/')] = f; }
         final container = files['META-INF/container.xml'];
         if (container == null) throw const FormatException('ساختار EPUB معتبر نیست.');
-        final cx = XmlDocument.parse(utf8.decode(container.content as List<int>));
+        final cx = XmlDocument.parse(utf8.decode(container.readBytes()!));
         String? opfPath;
         for (final e in cx.descendants.whereType<XmlElement>()) { if (e.name.local == 'rootfile') opfPath = e.getAttribute('full-path'); }
         if (opfPath == null || !files.containsKey(opfPath)) throw const FormatException('فهرست EPUB پیدا نشد.');
-        final opf = XmlDocument.parse(utf8.decode(files[opfPath]!.content as List<int>));
+        final opf = XmlDocument.parse(utf8.decode(files[opfPath]!.readBytes()!));
         final manifest = <String, String>{};
         for (final e in opf.descendants.whereType<XmlElement>()) {
           if (e.name.local == 'item') {
@@ -115,7 +115,7 @@ class DocumentImporter {
           final path = _normalise(base + href);
           final file = files[path];
           if (file == null) continue;
-          final chapter = XmlDocument.parse(utf8.decode(file.content as List<int>));
+          final chapter = XmlDocument.parse(utf8.decode(file.readBytes()!));
           final text = chapter.descendants.whereType<XmlText>().map((n) => n.value.trim()).where((s) => s.isNotEmpty).join(' ');
           if (text.isNotEmpty) chapters.add(text);
         }
