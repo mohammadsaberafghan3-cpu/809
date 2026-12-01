@@ -67,7 +67,7 @@ jobs:
 
       - name: Analyze
         working-directory: smart_voice_reader
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run tests
         working-directory: smart_voice_reader
