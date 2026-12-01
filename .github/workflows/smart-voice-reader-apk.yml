@@ -38,6 +38,10 @@ jobs:
         working-directory: smart_voice_reader
         run: flutter create --platforms=android --org com.smartvoicereader --project-name smart_voice_reader .
 
+      - name: Remove Flutter starter test that targets the template app
+        working-directory: smart_voice_reader
+        run: rm -f test/widget_test.dart
+
       - name: Set Android app name and TTS package visibility
         working-directory: smart_voice_reader
         run: |
