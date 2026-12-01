@@ -38,6 +38,25 @@ jobs:
         working-directory: smart_voice_reader
         run: flutter create --platforms=android --org com.smartvoicereader --project-name smart_voice_reader .
 
+      - name: Set Android app name and TTS package visibility
+        working-directory: smart_voice_reader
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text()
+          text = text.replace('android:label="smart_voice_reader"', 'android:label="Smart Voice Reader"')
+          query = '''    <queries>
+              <intent>
+                  <action android:name="android.intent.action.TTS_SERVICE" />
+              </intent>
+          </queries>
+          '''
+          if "<queries>" not in text:
+              text = text.replace("<application", query + "    <application", 1)
+          manifest.write_text(text)
+          PY
+
       - name: Install dependencies
         working-directory: smart_voice_reader
         run: flutter pub get
