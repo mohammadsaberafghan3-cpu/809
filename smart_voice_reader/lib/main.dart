@@ -363,11 +363,16 @@ class _ReaderPageState extends State<ReaderPage> {
           items:const <DropdownMenuItem<String>>[DropdownMenuItem(value:'fa-IR',child:Text('فارسی')),DropdownMenuItem(value:'ar-SA',child:Text('العربية')),DropdownMenuItem(value:'en-US',child:Text('English'))],
           onChanged:_changeLocale,
         ))])),
-        Expanded(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,8,18,24),child:SelectableText(
-          _document?.text.isNotEmpty == true ? _document!.text : 'متن قابل استخراج در این فایل پیدا نشد.',
-          textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl,
-          style:const TextStyle(fontSize:17,height:1.9),
-        ))),
+        Expanded(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,8,18,24),child: _chunks.isEmpty
+          ? Text('متن قابل استخراج در این فایل پیدا نشد.', textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl, style:const TextStyle(fontSize:17,height:1.9))
+          : Text.rich(
+              TextSpan(children: List<InlineSpan>.generate(_chunks.length, (i) => TextSpan(
+                text: _chunks[i] + (i == _chunks.length - 1 ? '' : ' '),
+                style: TextStyle(backgroundColor: (i == _activeChunk && (_state == SpeechState.playing || _state == SpeechState.paused)) ? const Color(0xFFFFE08A) : Colors.transparent),
+              ))),
+              textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl,
+              style:const TextStyle(fontSize:17,height:1.9,color:Color(0xFF202B30)),
+            ))),
         Container(padding:const EdgeInsets.fromLTRB(16,8,16,16),decoration:const BoxDecoration(color:Colors.white,border:Border(top:BorderSide(color:Color(0xFFE3E9EA)))),child:Column(children:<Widget>[
           Row(children:<Widget>[const Icon(Icons.speed,size:19),const SizedBox(width:8),const Text('سرعت'),Expanded(child:Slider(value:_rate,min:0.2,max:0.8,divisions:6,label:(_rate*2.5).toStringAsFixed(1)+'x',onChanged:(v)=>setState(()=>_rate=v),onChangeEnd:_speech.setRate))]),
           if (_chunks.isNotEmpty) Text('بخش '+math.min(_activeChunk+1,_chunks.length).toString()+' از '+_chunks.length.toString(),style:const TextStyle(color:Colors.black54,fontSize:12)),
