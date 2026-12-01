@@ -1,0 +1,63 @@
+name: Smart Voice Reader Android APK
+
+on:
+  push:
+    paths:
+      - 'smart_voice_reader/**'
+      - '.github/workflows/smart-voice-reader-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-voice-reader-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Analyze, test and build APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project files
+        working-directory: smart_voice_reader
+        run: flutter create --platforms=android --org com.smartvoicereader --project-name smart_voice_reader .
+
+      - name: Install dependencies
+        working-directory: smart_voice_reader
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: smart_voice_reader
+        run: flutter analyze
+
+      - name: Run tests
+        working-directory: smart_voice_reader
+        run: flutter test
+
+      - name: Build release APK
+        working-directory: smart_voice_reader
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-voice-reader-android-apk
+          path: smart_voice_reader/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
