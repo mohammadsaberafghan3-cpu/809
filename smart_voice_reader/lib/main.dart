@@ -1,0 +1,386 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'package:archive/archive.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdfrx/pdfrx.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xml/xml.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await pdfrxFlutterInitialize();
+  runApp(const SmartVoiceReaderApp());
+}
+
+class SmartVoiceReaderApp extends StatelessWidget {
+  const SmartVoiceReaderApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Smart Voice Reader',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF087F8C)), scaffoldBackgroundColor: const Color(0xFFF4F7F8)),
+    home: const LibraryPage(),
+  );
+}
+
+class ReaderDocument {
+  const ReaderDocument(this.name, this.path, this.extension, this.addedAt);
+  final String name, path, extension;
+  final DateTime addedAt;
+  Map<String, Object?> toJson() => {'name': name, 'path': path, 'extension': extension, 'addedAt': addedAt.toIso8601String()};
+  factory ReaderDocument.fromJson(Map<String, dynamic> j) => ReaderDocument(j['name'] as String? ?? 'Document', j['path'] as String? ?? '', j['extension'] as String? ?? '', DateTime.tryParse(j['addedAt'] as String? ?? '') ?? DateTime.now());
+}
+
+class DocumentLibrary {
+  static const key = 'smart_voice_reader.library.v1';
+  Future<List<ReaderDocument>> load() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getStringList(key) ?? <String>[])
+      .map((s) => ReaderDocument.fromJson(jsonDecode(s) as Map<String, dynamic>))
+      .where((d) => File(d.path).existsSync()).toList();
+  }
+  Future<void> save(List<ReaderDocument> docs) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(key, docs.map((d) => jsonEncode(d.toJson())).toList());
+  }
+}
+
+class ImportedText {
+  const ImportedText(this.text, {this.warning});
+  final String text;
+  final String? warning;
+}
+
+class DocumentImporter {
+  static Future<ImportedText> extract(ReaderDocument item, {String? password}) async {
+    switch (item.extension.toLowerCase()) {
+      case 'txt':
+        return ImportedText(utf8.decode(await File(item.path).readAsBytes(), allowMalformed: true).trim());
+      case 'pdf':
+        final pdf = await PdfDocument.openFile(item.path, passwordProvider: password == null ? null : createSimplePasswordProvider(password));
+        try {
+          final pages = <String>[];
+          for (final page in pdf.pages) {
+            final raw = await page.loadText();
+            final text = raw?.fullText.trim() ?? '';
+            if (text.isNotEmpty) pages.add(text);
+          }
+          final text = pages.join('\n\n');
+          return ImportedText(text, warning: text.isEmpty ? 'این PDF متن قابل استخراج ندارد و احتمالاً اسکن‌شده است؛ برای خواندن آن OCR لازم است.' : null);
+        } finally {
+          pdf.dispose();
+        }
+      case 'docx':
+        final zip = ZipDecoder().decodeBytes(await File(item.path).readAsBytes());
+        ArchiveFile? body;
+        for (final f in zip.files) { if (f.name == 'word/document.xml') body = f; }
+        if (body == null) throw const FormatException('متن DOCX پیدا نشد.');
+        final xml = XmlDocument.parse(utf8.decode(body.content as List<int>));
+        final paragraphs = <String>[];
+        for (final p in xml.descendants.whereType<XmlElement>()) {
+          if (p.name.local != 'p') continue;
+          final line = p.descendants.whereType<XmlElement>().where((e) => e.name.local == 't').map((e) => e.innerText).join();
+          if (line.trim().isNotEmpty) paragraphs.add(line.trim());
+        }
+        return ImportedText(paragraphs.join('\n\n'));
+      case 'epub':
+        final zip = ZipDecoder().decodeBytes(await File(item.path).readAsBytes());
+        final files = <String, ArchiveFile>{};
+        for (final f in zip.files) { if (f.isFile) files[f.name.replaceAll('\\', '/')] = f; }
+        final container = files['META-INF/container.xml'];
+        if (container == null) throw const FormatException('ساختار EPUB معتبر نیست.');
+        final cx = XmlDocument.parse(utf8.decode(container.content as List<int>));
+        String? opfPath;
+        for (final e in cx.descendants.whereType<XmlElement>()) { if (e.name.local == 'rootfile') opfPath = e.getAttribute('full-path'); }
+        if (opfPath == null || !files.containsKey(opfPath)) throw const FormatException('فهرست EPUB پیدا نشد.');
+        final opf = XmlDocument.parse(utf8.decode(files[opfPath]!.content as List<int>));
+        final manifest = <String, String>{};
+        for (final e in opf.descendants.whereType<XmlElement>()) {
+          if (e.name.local == 'item') {
+            final id = e.getAttribute('id'), href = e.getAttribute('href');
+            if (id != null && href != null) manifest[id] = href;
+          }
+        }
+        final base = opfPath.contains('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : '';
+        final chapters = <String>[];
+        for (final e in opf.descendants.whereType<XmlElement>()) {
+          if (e.name.local != 'itemref') continue;
+          final id = e.getAttribute('idref');
+          final href = id == null ? null : manifest[id];
+          if (href == null) continue;
+          final path = _normalise(base + href);
+          final file = files[path];
+          if (file == null) continue;
+          final chapter = XmlDocument.parse(utf8.decode(file.content as List<int>));
+          final text = chapter.descendants.whereType<XmlText>().map((n) => n.value.trim()).where((s) => s.isNotEmpty).join(' ');
+          if (text.isNotEmpty) chapters.add(text);
+        }
+        return ImportedText(chapters.join('\n\n'));
+      default:
+        throw const FormatException('قالب فایل پشتیبانی نمی‌شود.');
+    }
+  }
+  static String _normalise(String path) {
+    final parts = <String>[];
+    for (final p in path.split('/')) {
+      if (p == '..') { if (parts.isNotEmpty) parts.removeLast(); }
+      else if (p.isNotEmpty && p != '.') { parts.add(p); }
+    }
+    return parts.join('/');
+  }
+}
+
+enum SpeechState { stopped, playing, paused, completed }
+
+class SpeechController {
+  final FlutterTts _tts = FlutterTts();
+  List<String> _chunks = <String>[];
+  int _index = 0;
+  bool _paused = false, _stopped = false;
+  SpeechState state = SpeechState.stopped;
+  ValueChanged<SpeechState>? onState;
+  ValueChanged<String>? onError;
+  ValueChanged<int>? onChunk;
+  Future<void> initialise() async {
+    await _tts.awaitSpeakCompletion(true);
+    await _tts.setSpeechRate(0.45);
+    await _tts.setVolume(1.0);
+    await _tts.setPitch(1.0);
+  }
+  Future<void> setRate(double rate) => _tts.setSpeechRate(rate);
+  Future<bool> languageAvailable(String locale) async {
+    try { final v = await _tts.isLanguageAvailable(locale); return v == true || v == 1; } catch (_) { return false; }
+  }
+  Future<void> play(String text, String locale) async {
+    await stop();
+    if (!await languageAvailable(locale)) {
+      onError?.call('صدای $locale در موتور گفتار گوشی پیدا نشد. بسته زبان را در تنظیمات Text-to-Speech اندروید نصب کن.');
+      return;
+    }
+    await _tts.setLanguage(locale);
+    _chunks = splitForSpeech(text);
+    _index = 0; _paused = false; _stopped = false;
+    await _continue();
+  }
+  Future<void> _continue() async {
+    while (_index < _chunks.length && !_paused && !_stopped) {
+      onChunk?.call(_index);
+      _setState(SpeechState.playing);
+      await _tts.speak(_chunks[_index]);
+      if (!_paused && !_stopped) _index++;
+    }
+    if (!_paused && !_stopped) _setState(SpeechState.completed);
+  }
+  Future<void> pause() async {
+    if (state != SpeechState.playing) return;
+    _paused = true; await _tts.stop(); _setState(SpeechState.paused);
+  }
+  Future<void> resume() async { if (_paused && !_stopped) { _paused = false; await _continue(); } }
+  Future<void> stop() async {
+    _stopped = true; _paused = false; await _tts.stop(); _index = 0; _setState(SpeechState.stopped);
+  }
+  void _setState(SpeechState s) { state = s; onState?.call(s); }
+  Future<void> dispose() => stop();
+}
+
+List<String> splitForSpeech(String text, {int maxCharacters = 1100}) {
+  final clean = text.replaceAll('\r\n', '\n').trim();
+  if (clean.isEmpty) return <String>[];
+  final sentences = clean.split(RegExp(r'(?<=[.!?؟۔؛])\s+|\n+')).map((s) => s.trim()).where((s) => s.isNotEmpty);
+  final result = <String>[];
+  var buffer = StringBuffer();
+  for (final sentence in sentences) {
+    if (buffer.length > 0 && buffer.length + sentence.length + 1 > maxCharacters) { result.add(buffer.toString().trim()); buffer = StringBuffer(); }
+    if (sentence.length > maxCharacters) {
+      for (var start = 0; start < sentence.length; start += maxCharacters) {
+        final end = math.min(start + maxCharacters, sentence.length);
+        final part = sentence.substring(start, end).trim();
+        if (part.isNotEmpty) result.add(part);
+      }
+    } else {
+      if (buffer.length > 0) buffer.write(' ');
+      buffer.write(sentence);
+    }
+  }
+  if (buffer.length > 0) result.add(buffer.toString().trim());
+  return result;
+}
+
+class LibraryPage extends StatefulWidget {
+  const LibraryPage({super.key});
+  @override
+  State<LibraryPage> createState() => _LibraryPageState();
+}
+class _LibraryPageState extends State<LibraryPage> {
+  final _library = DocumentLibrary();
+  List<ReaderDocument> _docs = <ReaderDocument>[];
+  bool _loading = true, _importing = false;
+  @override
+  void initState() { super.initState(); _restore(); }
+  Future<void> _restore() async {
+    final docs = await _library.load();
+    if (!mounted) return;
+    setState(() { _docs = docs; _loading = false; });
+  }
+  void _message(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+  Future<void> _import() async {
+    if (_importing) return;
+    setState(() => _importing = true);
+    try {
+      final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: <String>['pdf','epub','txt','docx'], allowMultiple: true);
+      if (picked == null) return;
+      final dir = await getApplicationDocumentsDirectory();
+      final added = <ReaderDocument>[];
+      for (final f in picked.files) {
+        if (f.path == null) continue;
+        final ext = f.extension?.toLowerCase() ?? '';
+        if (!<String>{'pdf','epub','txt','docx'}.contains(ext)) continue;
+        final filename = DateTime.now().microsecondsSinceEpoch.toString() + '_' + f.name.replaceAll(RegExp(r'[^\w.\- ]'), '_');
+        final copy = await File(f.path!).copy(dir.path + '/' + filename);
+        added.add(ReaderDocument(f.name, copy.path, ext, DateTime.now()));
+      }
+      if (!mounted) return;
+      setState(() => _docs = <ReaderDocument>[...added, ..._docs]);
+      await _library.save(_docs);
+      if (added.isNotEmpty) _message(added.length.toString() + ' فایل اضافه شد.');
+    } catch (e) { _message('وارد کردن فایل ناموفق بود: $e'); }
+    finally { if (mounted) setState(() => _importing = false); }
+  }
+  Future<void> _delete(ReaderDocument d) async {
+    setState(() => _docs.remove(d)); await _library.save(_docs);
+    try { await File(d.path).delete(); } catch (_) {}
+  }
+  Future<void> _open(ReaderDocument d) async {
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ReaderPage(document: d)));
+  }
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.rtl,
+    child: Scaffold(
+      appBar: AppBar(title: const Row(children: <Widget>[Icon(Icons.graphic_eq, color: Color(0xFF087F8C)), SizedBox(width: 9), Text('Smart Voice Reader', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 19))])),
+      body: ListView(padding: const EdgeInsets.all(16), children: <Widget>[
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(gradient: const LinearGradient(colors: <Color>[Color(0xFF0B6470),Color(0xFF123F55)]), borderRadius: BorderRadius.circular(22)),
+          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
+            Icon(Icons.menu_book, color: Colors.white, size: 34), SizedBox(height: 12),
+            Text('کتاب‌هایت را بشنو', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.bold)),
+            SizedBox(height: 7), Text('فایل را وارد کن، زبان گفتار را انتخاب کن و مطالعه صوتی را آغاز کن.', style: TextStyle(color: Colors.white70, height: 1.6)),
+            SizedBox(height: 10), Text('فارسی  •  العربية  •  English', textDirection: TextDirection.ltr, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(onPressed: _importing ? null : _import, icon: _importing ? const SizedBox(width: 18,height: 18,child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.upload_file), label: Text(_importing ? 'در حال وارد کردن...' : 'افزودن کتاب یا فایل'), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54))),
+        const SizedBox(height: 24),
+        Row(children: <Widget>[const Expanded(child: Text('کتابخانه من', style: TextStyle(fontSize: 19,fontWeight: FontWeight.bold))), Text(_docs.length.toString() + ' فایل')]),
+        const SizedBox(height: 10),
+        if (_loading) const Center(child: Padding(padding: EdgeInsets.all(28), child: CircularProgressIndicator()))
+        else if (_docs.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(24), child: Column(children: <Widget>[Icon(Icons.library_books_outlined,size:42,color:Colors.black38),SizedBox(height:10),Text('هنوز فایلی اضافه نکرده‌ای'),SizedBox(height:6),Text('PDF، EPUB، TXT یا DOCX را از دکمه بالا انتخاب کن.',textAlign:TextAlign.center)])))
+        else ..._docs.map((d) => Card(child: ListTile(
+          onTap: () => _open(d),
+          leading: CircleAvatar(backgroundColor: const Color(0xFFE4F1F2), child: Icon(d.extension == 'pdf' ? Icons.picture_as_pdf : d.extension == 'epub' ? Icons.menu_book : Icons.description, color: const Color(0xFF087F8C))),
+          title: Text(d.name,maxLines:2,overflow:TextOverflow.ellipsis), subtitle: Text(d.extension.toUpperCase()),
+          trailing: PopupMenuButton<String>(onSelected: (v) { if (v == 'delete') _delete(d); }, itemBuilder: (_) => const <PopupMenuEntry<String>>[PopupMenuItem(value:'delete',child:Text('حذف فایل'))]),
+        ))),
+        const SizedBox(height: 12),
+        const Text('صدای آفلاین هر زبان به وجود موتور گفتار و بسته صدای همان زبان در گوشی بستگی دارد.',style:TextStyle(color:Colors.black54,fontSize:12,height:1.5)),
+      ]),
+    ),
+  );
+}
+
+class ReaderPage extends StatefulWidget {
+  const ReaderPage({super.key, required this.document});
+  final ReaderDocument document;
+  @override
+  State<ReaderPage> createState() => _ReaderPageState();
+}
+class _ReaderPageState extends State<ReaderPage> {
+  final _speech = SpeechController();
+  ImportedText? _document;
+  String? _error;
+  String _locale = 'fa-IR';
+  double _rate = 0.45;
+  SpeechState _state = SpeechState.stopped;
+  int _activeChunk = 0;
+  List<String> _chunks = <String>[];
+  bool _loading = true;
+  @override
+  void initState() {
+    super.initState();
+    _speech.onState = (s) { if (mounted) setState(() => _state = s); };
+    _speech.onError = (s) { if (mounted) setState(() => _error = s); };
+    _speech.onChunk = (i) { if (mounted) setState(() => _activeChunk = i); };
+    _load();
+  }
+  Future<void> _load({String? password}) async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      await _speech.initialise();
+      final result = await DocumentImporter.extract(widget.document, password: password);
+      if (!mounted) return;
+      setState(() { _document = result; _chunks = splitForSpeech(result.text); _loading = false; });
+    } catch (e) {
+      if (!mounted) return;
+      if (widget.document.extension == 'pdf' && password == null) {
+        final pass = await _askPassword();
+        if (pass != null && pass.isNotEmpty) { await _load(password: pass); return; }
+      }
+      setState(() { _error = 'باز کردن یا استخراج متن فایل ناموفق بود: $e'; _loading = false; });
+    }
+  }
+  Future<String?> _askPassword() async {
+    final controller = TextEditingController();
+    final value = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('رمز PDF'),
+      content: TextField(controller: controller,obscureText:true,decoration:const InputDecoration(hintText:'رمز فایل را وارد کن')),
+      actions: <Widget>[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('لغو')),FilledButton(onPressed:()=>Navigator.pop(ctx,controller.text),child:const Text('باز کردن'))],
+    ));
+    controller.dispose(); return value;
+  }
+  Future<void> _play() async {
+    final text = _document?.text ?? '';
+    if (text.trim().isEmpty) { setState(() => _error = 'متنی برای خواندن پیدا نشد. اگر PDF اسکن‌شده است، به OCR نیاز دارد.'); return; }
+    await _speech.setRate(_rate); await _speech.play(text,_locale);
+  }
+  Future<void> _changeLocale(String? value) async { if (value == null) return; await _speech.stop(); setState(() => _locale = value); }
+  @override
+  void dispose() { _speech.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.rtl,
+    child: Scaffold(
+      appBar: AppBar(title: Text(widget.document.name,maxLines:1,overflow:TextOverflow.ellipsis)),
+      body: _loading ? const Center(child:CircularProgressIndicator()) : Column(children: <Widget>[
+        if (_error != null) Container(width:double.infinity,margin:const EdgeInsets.all(12),padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:const Color(0xFFFFF0E8),borderRadius:BorderRadius.circular(12)),child:Text(_error!,style:const TextStyle(color:Color(0xFF8B3518)))),
+        if (_document?.warning != null) Container(width:double.infinity,margin:const EdgeInsets.fromLTRB(12,0,12,8),padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:const Color(0xFFFFF6DC),borderRadius:BorderRadius.circular(12)),child:Text(_document!.warning!,style:const TextStyle(height:1.5))),
+        Padding(padding:const EdgeInsets.all(12),child:Row(children:<Widget>[const Text('زبان صدا'),const SizedBox(width:10),Expanded(child:DropdownButtonFormField<String>(
+          value:_locale,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),
+          items:const <DropdownMenuItem<String>>[DropdownMenuItem(value:'fa-IR',child:Text('فارسی')),DropdownMenuItem(value:'ar-SA',child:Text('العربية')),DropdownMenuItem(value:'en-US',child:Text('English'))],
+          onChanged:_changeLocale,
+        ))])),
+        Expanded(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,8,18,24),child:SelectableText(
+          _document?.text.isNotEmpty == true ? _document!.text : 'متن قابل استخراج در این فایل پیدا نشد.',
+          textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl,
+          style:const TextStyle(fontSize:17,height:1.9),
+        ))),
+        Container(padding:const EdgeInsets.fromLTRB(16,8,16,16),decoration:const BoxDecoration(color:Colors.white,border:Border(top:BorderSide(color:Color(0xFFE3E9EA)))),child:Column(children:<Widget>[
+          Row(children:<Widget>[const Icon(Icons.speed,size:19),const SizedBox(width:8),const Text('سرعت'),Expanded(child:Slider(value:_rate,min:0.2,max:0.8,divisions:6,label:(_rate*2.5).toStringAsFixed(1)+'x',onChanged:(v)=>setState(()=>_rate=v),onChangeEnd:_speech.setRate))]),
+          if (_chunks.isNotEmpty) Text('بخش '+math.min(_activeChunk+1,_chunks.length).toString()+' از '+_chunks.length.toString(),style:const TextStyle(color:Colors.black54,fontSize:12)),
+          const SizedBox(height:8),
+          Row(mainAxisAlignment:MainAxisAlignment.center,children:<Widget>[
+            IconButton.filledTonal(onPressed:_speech.stop,tooltip:'توقف',icon:const Icon(Icons.stop)),
+            const SizedBox(width:14),
+            if (_state == SpeechState.playing) IconButton.filled(onPressed:_speech.pause,tooltip:'مکث',icon:const Icon(Icons.pause),iconSize:32)
+            else if (_state == SpeechState.paused) IconButton.filled(onPressed:_speech.resume,tooltip:'ادامه',icon:const Icon(Icons.play_arrow),iconSize:32)
+            else IconButton.filled(onPressed:_play,tooltip:'پخش',icon:const Icon(Icons.play_arrow),iconSize:32),
+          ]),
+        ])),
+      ]),
+    ),
+  );
+}
