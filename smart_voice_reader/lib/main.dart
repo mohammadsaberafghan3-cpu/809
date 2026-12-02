@@ -145,23 +145,58 @@ class SpeechController {
   ValueChanged<SpeechState>? onState;
   ValueChanged<String>? onError;
   ValueChanged<int>? onChunk;
+  static const String _avaCorePackage = 'com.github.opscalehub.avacore';
+
+  bool _isAvailableResult(dynamic value) =>
+      value == true || (value is num && value >= 0);
+
   Future<void> initialise() async {
     await _tts.awaitSpeakCompletion(true);
+    // Select AvaCore explicitly when installed. Relying only on the system
+    // preferred engine can leave an already-created TTS instance on Samsung/Google.
+    try {
+      final engines = await _tts.getEngines;
+      if (engines is List && engines.any((e) => e.toString() == _avaCorePackage)) {
+        await _tts.setEngine(_avaCorePackage);
+      }
+    } catch (_) {
+      // Keep the system engine as a fallback on devices without AvaCore.
+    }
     await _tts.setSpeechRate(0.45);
     await _tts.setVolume(1.0);
     await _tts.setPitch(1.0);
   }
   Future<void> setRate(double rate) => _tts.setSpeechRate(rate);
   Future<bool> languageAvailable(String locale) async {
-    try { final v = await _tts.isLanguageAvailable(locale); return v == true || v == 1; } catch (_) { return false; }
+    try {
+      final v = await _tts.isLanguageAvailable(locale);
+      return _isAvailableResult(v);
+    } catch (_) { return false; }
   }
   Future<void> play(String text, String locale) async {
     await stop();
-    if (!await languageAvailable(locale)) {
-      onError?.call('صدای $locale در موتور گفتار گوشی پیدا نشد. بسته زبان را در تنظیمات Text-to-Speech اندروید نصب کن.');
+    if (locale == 'fa-IR') {
+      // Re-select the Persian engine at playback time too, so switching
+      // between reader sessions cannot silently route Persian to another TTS.
+      try {
+        final engines = await _tts.getEngines;
+        if (engines is List && engines.any((e) => e.toString() == _avaCorePackage)) {
+          await _tts.setEngine(_avaCorePackage);
+        }
+      } catch (_) {}
+    }
+    dynamic languageResult;
+    try {
+      languageResult = await _tts.setLanguage(locale);
+    } catch (_) {
+      languageResult = null;
+    }
+    if (!_isAvailableResult(languageResult) && !await languageAvailable(locale)) {
+      onError?.call(locale == 'fa-IR'
+          ? 'موتور AvaCore پیدا شد اما زبان فارسی را نپذیرفت. برنامه را ببند و دوباره باز کن؛ اگر مشکل ماند، گزارش سازگاری لازم است.'
+          : 'صدای $locale در موتور گفتار گوشی پیدا نشد. بسته زبان را در تنظیمات Text-to-Speech اندروید نصب کن.');
       return;
     }
-    await _tts.setLanguage(locale);
     _chunks = splitForSpeech(text);
     _index = 0; _paused = false; _stopped = false;
     await _continue();
