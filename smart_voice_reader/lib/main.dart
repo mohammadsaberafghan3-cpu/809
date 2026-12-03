@@ -413,13 +413,16 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
     try {
       final engines = await tts.getEngines;
       final current = await tts.getDefaultEngine;
+      final voice = await tts.getDefaultVoice;
+      final voices = await tts.getVoices;
       final languages = await tts.getLanguages;
       final hasAva = engines is List && engines.any((e) => e.toString() == 'com.github.opscalehub.avacore');
+      final avaVoice = voices is List ? voices.where((v) => v is Map && v['name']?.toString().contains('ava') == true).map((v) => v.toString()).join('\n') : 'گزارش نشد';
       final fa = await tts.isLanguageAvailable('fa-IR');
       final ar = await tts.isLanguageAvailable('ar-SA');
       final en = await tts.isLanguageAvailable('en-US');
       if (!mounted) return;
-      setState(() => _diagnostic = 'موتور پیش‌فرض: $current\nAvaCore نصب است: ${hasAva ? 'بله' : 'خیر'}\nوضعیت fa-IR: $fa\nوضعیت ar-SA: $ar\nوضعیت en-US: $en\nتعداد زبان‌های گزارش‌شده: ${languages is List ? languages.length : 0}');
+      setState(() => _diagnostic = 'موتور پیش‌فرض گوشی: $current\nصدای پیش‌فرض: $voice\nAvaCore نصب است: ${hasAva ? 'بله' : 'خیر'}\nصدای AvaCore: $avaVoice\nوضعیت fa-IR: $fa\nوضعیت ar-SA: $ar\nوضعیت en-US: $en\nتعداد زبان‌های گزارش‌شده: ${languages is List ? languages.length : 0}');
     } catch (e) {
       if (mounted) setState(() => _diagnostic = 'بررسی ناموفق بود: $e');
     } finally { if (mounted) setState(() => _busy = false); }
@@ -605,7 +608,16 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
         if (_extractingText) const LinearProgressIndicator(),
         Expanded(child: widget.document.extension == 'pdf' && _showPdfVisual
-          ? PdfViewer.file(widget.document.path, passwordProvider: _pdfPassword == null ? null : createSimplePasswordProvider(_pdfPassword!))
+          ? PdfViewer.file(
+              widget.document.path,
+              passwordProvider: _pdfPassword == null ? null : createSimplePasswordProvider(_pdfPassword!),
+              params: const PdfViewerParams(
+                behaviorControlParams: PdfViewerBehaviorControlParams(loadPageDimensionsOnDemand: true),
+                maxImageBytesCachedOnMemory: 32 * 1024 * 1024,
+                horizontalCacheExtent: 0.5,
+                verticalCacheExtent: 0.5,
+              ),
+            )
           : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,8,18,24),child: _chunks.isEmpty
             ? Text('متن قابل استخراج در این فایل پیدا نشد.', textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl, style:TextStyle(fontSize:_fontSize,height:1.9))
             : Text.rich(
