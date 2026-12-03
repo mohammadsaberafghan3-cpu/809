@@ -158,10 +158,16 @@ class SpeechController {
     await _tts.awaitSpeakCompletion(true);
     if (!_engineConfigured) {
       try {
-        _systemEngine = await _tts.getDefaultEngine as String?;
+        final current = await _tts.getDefaultEngine as String?;
         final engines = await _tts.getEngines;
         _avaCoreInstalled = engines is List && engines.any((e) => e.toString() == _avaCorePackage);
-        activeEngine = _systemEngine;
+        final alternatives = engines is List ? engines.map((e) => e.toString()).where((e) => e != _avaCorePackage).toList() : <String>[];
+        // The user may have set AvaCore as Android's preferred engine.
+        // Keep a separate non-Persian engine for English and Arabic.
+        _systemEngine = current != null && current != _avaCorePackage
+            ? current
+            : (alternatives.isNotEmpty ? alternatives.first : null);
+        activeEngine = current;
       } catch (_) {
         activeEngine = null;
       }
@@ -176,13 +182,17 @@ class SpeechController {
     if (activeEngine == target) return true;
     try {
       await _tts.setEngine(target);
-      // Android recreates/rebinds its TextToSpeech service asynchronously.
-      // Wait until the framework reports the requested engine before sending
-      // locale/voice/speak commands to it.
+      // setEngine rebinds Android's service asynchronously. getDefaultEngine
+      // can report the system preference rather than the bound service, so
+      // verify the actual voice registry instead.
       for (var attempt = 0; attempt < 30; attempt++) {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-        final current = await _tts.getDefaultEngine;
-        if (current?.toString() == target) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        final voices = await _tts.getVoices;
+        final list = voices is List ? voices : <dynamic>[];
+        final ready = target == _avaCorePackage
+            ? list.any((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari')
+            : list.isNotEmpty && !list.any((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari');
+        if (ready) {
           activeEngine = target;
           return true;
         }
@@ -251,7 +261,22 @@ class SpeechController {
     while (_index < _chunks.length && !_paused && !_stopped) {
       onChunk?.call(_index);
       _setState(SpeechState.playing);
-      await _tts.speak(_chunks[_index]);
+      dynamic result;
+      try { result = await _tts.speak(_chunks[_index]); } catch (e) {
+        result = 0;
+        onError?.call('خطای پخش گفتار: $e');
+      }
+      var retries = 0;
+      while (result != 1 && !_paused && !_stopped && retries < 2) {
+        retries++;
+        await Future<void>.delayed(Duration(milliseconds: 900 * retries));
+        try { result = await _tts.speak(_chunks[_index]); } catch (_) { result = 0; }
+      }
+      if (result != 1 && !_paused && !_stopped) {
+        onError?.call('موتور گفتار این بخش را نخواند. دوباره پخش را امتحان کن.');
+        _stopped = true;
+        break;
+      }
       if (!_paused && !_stopped) _index++;
     }
     if (!_paused && !_stopped) _setState(SpeechState.completed);
