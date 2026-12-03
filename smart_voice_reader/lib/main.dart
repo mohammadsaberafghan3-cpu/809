@@ -297,7 +297,10 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
     child: Scaffold(
-      appBar: AppBar(title: const Row(children: <Widget>[Icon(Icons.graphic_eq, color: Color(0xFF087F8C)), SizedBox(width: 9), Text('Smart Voice Reader', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 19))])),
+      appBar: AppBar(
+        title: const Row(children: <Widget>[Icon(Icons.graphic_eq, color: Color(0xFF087F8C)), SizedBox(width: 9), Text('Smart Voice Reader', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 19))]),
+        actions: <Widget>[IconButton(tooltip: 'تنظیمات', icon: const Icon(Icons.settings), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ReaderSettingsPage())))],
+      ),
       body: ListView(padding: const EdgeInsets.all(16), children: <Widget>[
         Container(
           padding: const EdgeInsets.all(20),
@@ -329,6 +332,91 @@ class _LibraryPageState extends State<LibraryPage> {
   );
 }
 
+class ReaderSettingsPage extends StatefulWidget {
+  const ReaderSettingsPage({super.key});
+  @override
+  State<ReaderSettingsPage> createState() => _ReaderSettingsPageState();
+}
+
+class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
+  String _locale = 'fa-IR';
+  double _rate = 0.45;
+  double _fontSize = 18;
+  bool _busy = false;
+  String _diagnostic = '';
+  @override
+  void initState() { super.initState(); _load(); }
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _locale = p.getString('reader.defaultLocale') ?? 'fa-IR';
+      _rate = p.getDouble('reader.rate') ?? 0.45;
+      _fontSize = p.getDouble('reader.fontSize') ?? 18;
+    });
+  }
+  Future<void> _save() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('reader.defaultLocale', _locale);
+    await p.setDouble('reader.rate', _rate);
+    await p.setDouble('reader.fontSize', _fontSize);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تنظیمات ذخیره شد.')));
+  }
+  Future<void> _diagnose() async {
+    setState(() { _busy = true; _diagnostic = 'در حال بررسی موتورهای گفتار...'; });
+    final tts = FlutterTts();
+    try {
+      final engines = await tts.getEngines;
+      final current = await tts.getDefaultEngine;
+      final languages = await tts.getLanguages;
+      final hasAva = engines is List && engines.any((e) => e.toString() == 'com.github.opscalehub.avacore');
+      final fa = await tts.isLanguageAvailable('fa-IR');
+      final ar = await tts.isLanguageAvailable('ar-SA');
+      final en = await tts.isLanguageAvailable('en-US');
+      if (!mounted) return;
+      setState(() => _diagnostic = 'موتور پیش‌فرض: $current\nAvaCore نصب است: ${hasAva ? 'بله' : 'خیر'}\nوضعیت fa-IR: $fa\nوضعیت ar-SA: $ar\nوضعیت en-US: $en\nتعداد زبان‌های گزارش‌شده: ${languages is List ? languages.length : 0}');
+    } catch (e) {
+      if (mounted) setState(() => _diagnostic = 'بررسی ناموفق بود: $e');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.rtl,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('تنظیمات مطالعه و صدا')),
+      body: ListView(padding: const EdgeInsets.all(18), children: <Widget>[
+        const Text('تنظیمات پیش‌فرض', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 14),
+        DropdownButtonFormField<String>(
+          value: _locale,
+          decoration: const InputDecoration(labelText: 'زبان پیش‌فرض گفتار', border: OutlineInputBorder()),
+          items: const <DropdownMenuItem<String>>[
+            DropdownMenuItem(value: 'fa-IR', child: Text('فارسی')),
+            DropdownMenuItem(value: 'ar-SA', child: Text('العربية')),
+            DropdownMenuItem(value: 'en-US', child: Text('English')),
+          ],
+          onChanged: (v) { if (v != null) setState(() => _locale = v); },
+        ),
+        const SizedBox(height: 18),
+        Text('سرعت گفتار: ${(_rate * 2.5).toStringAsFixed(1)}x'),
+        Slider(value: _rate, min: 0.2, max: 0.8, divisions: 6, onChanged: (v) => setState(() => _rate = v)),
+        const SizedBox(height: 8),
+        Text('اندازه متن: ${_fontSize.round()}'),
+        Slider(value: _fontSize, min: 14, max: 30, divisions: 8, onChanged: (v) => setState(() => _fontSize = v)),
+        const SizedBox(height: 18),
+        FilledButton.icon(onPressed: _save, icon: const Icon(Icons.save), label: const Text('ذخیره تنظیمات')),
+        const Divider(height: 36),
+        const Text('عیب‌یابی گفتار', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(onPressed: _busy ? null : _diagnose, icon: const Icon(Icons.health_and_safety), label: Text(_busy ? 'در حال بررسی...' : 'بررسی موتورهای گفتار')),
+        if (_diagnostic.isNotEmpty) Card(child: Padding(padding: const EdgeInsets.all(12), child: SelectableText(_diagnostic, textDirection: TextDirection.ltr))),
+        const SizedBox(height: 12),
+        const Text('برای فارسی، AvaCore باید نصب و در اندروید فعال باشد. این صفحه وضعیت موتور را گزارش می‌کند؛ نتیجه تشخیص زبان به‌تنهایی تضمین پخش صدا نیست.', style: TextStyle(height: 1.6, color: Colors.black54)),
+      ]),
+    ),
+  );
+}
+
 class ReaderPage extends StatefulWidget {
   const ReaderPage({super.key, required this.document});
   final ReaderDocument document;
@@ -341,6 +429,7 @@ class _ReaderPageState extends State<ReaderPage> {
   String? _error;
   String _locale = 'fa-IR';
   double _rate = 0.45;
+  double _fontSize = 18;
   SpeechState _state = SpeechState.stopped;
   int _activeChunk = 0;
   List<String> _chunks = <String>[];
@@ -359,6 +448,10 @@ class _ReaderPageState extends State<ReaderPage> {
     setState(() { _loading = true; _error = null; });
     _pdfPassword = password;
     try {
+      final prefs = await SharedPreferences.getInstance();
+      _locale = prefs.getString('reader.defaultLocale') ?? _locale;
+      _rate = prefs.getDouble('reader.rate') ?? _rate;
+      _fontSize = prefs.getDouble('reader.fontSize') ?? _fontSize;
       await _speech.initialise();
       final result = await DocumentImporter.extract(widget.document, password: password);
       if (!mounted) return;
@@ -416,14 +509,14 @@ class _ReaderPageState extends State<ReaderPage> {
         Expanded(child: widget.document.extension == 'pdf' && _showPdfVisual
           ? PdfViewer.file(widget.document.path, passwordProvider: _pdfPassword == null ? null : createSimplePasswordProvider(_pdfPassword!))
           : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,8,18,24),child: _chunks.isEmpty
-            ? Text('متن قابل استخراج در این فایل پیدا نشد.', textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl, style:const TextStyle(fontSize:17,height:1.9))
+            ? Text('متن قابل استخراج در این فایل پیدا نشد.', textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl, style:TextStyle(fontSize:_fontSize,height:1.9))
             : Text.rich(
                 TextSpan(children: List<InlineSpan>.generate(_chunks.length, (i) => TextSpan(
                   text: _chunks[i] + (i == _chunks.length - 1 ? '' : ' '),
                   style: TextStyle(backgroundColor: (i == _activeChunk && (_state == SpeechState.playing || _state == SpeechState.paused)) ? const Color(0xFFFFE08A) : Colors.transparent),
                 ))),
                 textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl,
-                style:const TextStyle(fontSize:17,height:1.9,color:Color(0xFF202B30)),
+                style:TextStyle(fontSize:_fontSize,height:1.9,color:Color(0xFF202B30)),
               ))),
         Container(padding:const EdgeInsets.fromLTRB(16,8,16,16),decoration:const BoxDecoration(color:Colors.white,border:Border(top:BorderSide(color:Color(0xFFE3E9EA)))),child:Column(children:<Widget>[
           Row(children:<Widget>[const Icon(Icons.speed,size:19),const SizedBox(width:8),const Text('سرعت'),Expanded(child:Slider(value:_rate,min:0.2,max:0.8,divisions:6,label:(_rate*2.5).toStringAsFixed(1)+'x',onChanged:(v)=>setState(()=>_rate=v),onChangeEnd:_speech.setRate))]),
