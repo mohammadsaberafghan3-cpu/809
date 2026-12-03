@@ -568,13 +568,6 @@ class _ReaderPageState extends State<ReaderPage> {
     setState(() { _extractingText = true; _error = null; });
     try {
       var result = await DocumentImporter.extract(widget.document, password: _pdfPassword);
-      if (result.text.isEmpty && _pdfPassword == null) {
-        final pass = await _askPassword();
-        if (pass != null && pass.isNotEmpty) {
-          _pdfPassword = pass;
-          result = await DocumentImporter.extract(widget.document, password: pass);
-        }
-      }
       if (!mounted) return;
       setState(() { _document = result; _chunks = splitForSpeech(result.text); });
       if (result.warning != null) setState(() => _error = result.warning);
@@ -655,6 +648,7 @@ class _ReaderPageState extends State<ReaderPage> {
         Expanded(child: widget.document.extension == 'pdf' && _showPdfVisual
           ? PdfViewer.file(
               widget.document.path,
+              key: ValueKey<String?>(_pdfPassword),
               passwordProvider: _pdfPassword == null ? null : createSimplePasswordProvider(_pdfPassword!),
               params: const PdfViewerParams(
                 behaviorControlParams: PdfViewerBehaviorControlParams(loadPageDimensionsOnDemand: true),
