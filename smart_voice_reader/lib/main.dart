@@ -452,8 +452,8 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
         voices = found is List ? found : <dynamic>[];
         if (voices.any((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari')) break;
       }
-      final voice = voices.where((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari').cast<dynamic>().firstOrNull;
-      if (voice == null) throw Exception('صدای fa-ir-ava-goftari در فهرست موتور دیده نشد.');
+      final hasVoice = voices.any((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari');
+      if (!hasVoice) throw Exception('صدای fa-ir-ava-goftari در فهرست موتور دیده نشد.');
       await tts.setVoice(<String, String>{'name': 'fa-ir-ava-goftari', 'locale': 'fa-IR'});
       final lang = await tts.setLanguage('fa-IR');
       if (lang is num && lang < 0) throw Exception('AvaCore زبان fa-IR را نپذیرفت: $lang');
