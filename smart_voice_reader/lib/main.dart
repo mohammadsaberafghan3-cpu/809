@@ -146,21 +146,30 @@ class SpeechController {
   ValueChanged<String>? onError;
   ValueChanged<int>? onChunk;
   static const String _avaCorePackage = 'com.github.opscalehub.avacore';
+  bool _engineConfigured = false;
+  String? activeEngine;
 
   bool _isAvailableResult(dynamic value) =>
       value == true || (value is num && value >= 0);
 
   Future<void> initialise() async {
     await _tts.awaitSpeakCompletion(true);
-    // Select AvaCore explicitly when installed. Relying only on the system
-    // preferred engine can leave an already-created TTS instance on Samsung/Google.
-    try {
-      final engines = await _tts.getEngines;
-      if (engines is List && engines.any((e) => e.toString() == _avaCorePackage)) {
-        await _tts.setEngine(_avaCorePackage);
-      }
-    } catch (_) {
-      // Keep the system engine as a fallback on devices without AvaCore.
+    // Select the engine exactly once per TTS controller. Repeated setEngine()
+    // calls can tear down/rebind Android's TTS service and cause intermittent
+    // one-utterance-only playback on some OEM devices.
+    if (!_engineConfigured) {
+      try {
+        final engines = await _tts.getEngines;
+        final installed = engines is List && engines.any((e) => e.toString() == _avaCorePackage);
+        if (installed) {
+          final current = await _tts.getDefaultEngine;
+          if (current?.toString() != _avaCorePackage) await _tts.setEngine(_avaCorePackage);
+          activeEngine = _avaCorePackage;
+        } else {
+          activeEngine = await _tts.getDefaultEngine as String?;
+        }
+      } catch (_) { activeEngine = null; }
+      _engineConfigured = true;
     }
     await _tts.setSpeechRate(0.45);
     await _tts.setVolume(1.0);
@@ -175,16 +184,8 @@ class SpeechController {
   }
   Future<void> play(String text, String locale) async {
     await stop();
-    if (locale == 'fa-IR') {
-      // Re-select the Persian engine at playback time too, so switching
-      // between reader sessions cannot silently route Persian to another TTS.
-      try {
-        final engines = await _tts.getEngines;
-        if (engines is List && engines.any((e) => e.toString() == _avaCorePackage)) {
-          await _tts.setEngine(_avaCorePackage);
-        }
-      } catch (_) {}
-    }
+    // Do not call setEngine here: it can disconnect the active Android TTS
+    // service between utterances. Engine selection happens once in initialise().
     dynamic languageResult;
     try {
       languageResult = await _tts.setLanguage(locale);
@@ -344,6 +345,8 @@ class _ReaderPageState extends State<ReaderPage> {
   int _activeChunk = 0;
   List<String> _chunks = <String>[];
   bool _loading = true;
+  bool _showPdfVisual = true;
+  String? _pdfPassword;
   @override
   void initState() {
     super.initState();
@@ -354,6 +357,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
   Future<void> _load({String? password}) async {
     setState(() { _loading = true; _error = null; });
+    _pdfPassword = password;
     try {
       await _speech.initialise();
       final result = await DocumentImporter.extract(widget.document, password: password);
@@ -398,16 +402,29 @@ class _ReaderPageState extends State<ReaderPage> {
           items:const <DropdownMenuItem<String>>[DropdownMenuItem(value:'fa-IR',child:Text('فارسی')),DropdownMenuItem(value:'ar-SA',child:Text('العربية')),DropdownMenuItem(value:'en-US',child:Text('English'))],
           onChanged:_changeLocale,
         ))])),
-        Expanded(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,8,18,24),child: _chunks.isEmpty
-          ? Text('متن قابل استخراج در این فایل پیدا نشد.', textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl, style:const TextStyle(fontSize:17,height:1.9))
-          : Text.rich(
-              TextSpan(children: List<InlineSpan>.generate(_chunks.length, (i) => TextSpan(
-                text: _chunks[i] + (i == _chunks.length - 1 ? '' : ' '),
-                style: TextStyle(backgroundColor: (i == _activeChunk && (_state == SpeechState.playing || _state == SpeechState.paused)) ? const Color(0xFFFFE08A) : Colors.transparent),
+        if (widget.document.extension == 'pdf') Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: SegmentedButton<bool>(
+            segments: const <ButtonSegment<bool>>[
+              ButtonSegment(value: true, label: Text('نمایش اصلی PDF'), icon: Icon(Icons.picture_as_pdf)),
+              ButtonSegment(value: false, label: Text('متن برای گفتار'), icon: Icon(Icons.text_fields)),
+            ],
+            selected: <bool>{_showPdfVisual},
+            onSelectionChanged: (v) => setState(() => _showPdfVisual = v.first),
+          ),
+        ),
+        Expanded(child: widget.document.extension == 'pdf' && _showPdfVisual
+          ? PdfViewer.file(widget.document.path, passwordProvider: _pdfPassword == null ? null : createSimplePasswordProvider(_pdfPassword!))
+          : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,8,18,24),child: _chunks.isEmpty
+            ? Text('متن قابل استخراج در این فایل پیدا نشد.', textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl, style:const TextStyle(fontSize:17,height:1.9))
+            : Text.rich(
+                TextSpan(children: List<InlineSpan>.generate(_chunks.length, (i) => TextSpan(
+                  text: _chunks[i] + (i == _chunks.length - 1 ? '' : ' '),
+                  style: TextStyle(backgroundColor: (i == _activeChunk && (_state == SpeechState.playing || _state == SpeechState.paused)) ? const Color(0xFFFFE08A) : Colors.transparent),
+                ))),
+                textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl,
+                style:const TextStyle(fontSize:17,height:1.9,color:Color(0xFF202B30)),
               ))),
-              textDirection:_locale == 'en-US' ? TextDirection.ltr : TextDirection.rtl,
-              style:const TextStyle(fontSize:17,height:1.9,color:Color(0xFF202B30)),
-            ))),
         Container(padding:const EdgeInsets.fromLTRB(16,8,16,16),decoration:const BoxDecoration(color:Colors.white,border:Border(top:BorderSide(color:Color(0xFFE3E9EA)))),child:Column(children:<Widget>[
           Row(children:<Widget>[const Icon(Icons.speed,size:19),const SizedBox(width:8),const Text('سرعت'),Expanded(child:Slider(value:_rate,min:0.2,max:0.8,divisions:6,label:(_rate*2.5).toStringAsFixed(1)+'x',onChanged:(v)=>setState(()=>_rate=v),onChangeEnd:_speech.setRate))]),
           if (_chunks.isNotEmpty) Text('بخش '+math.min(_activeChunk+1,_chunks.length).toString()+' از '+_chunks.length.toString(),style:const TextStyle(color:Colors.black54,fontSize:12)),
