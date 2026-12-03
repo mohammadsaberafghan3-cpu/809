@@ -68,6 +68,8 @@ class DocumentImporter {
             final raw = await page.loadText();
             final text = raw?.fullText.trim() ?? '';
             if (text.isNotEmpty) pages.add(text);
+            // Yield between pages so long documents do not monopolize frames.
+            await Future<void>.delayed(Duration.zero);
           }
           final text = pages.join('\n\n');
           return ImportedText(text, warning: text.isEmpty ? 'این PDF متن قابل استخراج ندارد و احتمالاً اسکن‌شده است؛ برای خواندن آن OCR لازم است.' : null);
@@ -622,14 +624,27 @@ class _ReaderPageState extends State<ReaderPage> {
         ))])),
         if (widget.document.extension == 'pdf') Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: SegmentedButton<bool>(
-            segments: const <ButtonSegment<bool>>[
-              ButtonSegment(value: true, label: Text('نمایش اصلی PDF'), icon: Icon(Icons.picture_as_pdf)),
-              ButtonSegment(value: false, label: Text('متن برای گفتار'), icon: Icon(Icons.text_fields)),
-            ],
-            selected: <bool>{_showPdfVisual},
-            onSelectionChanged: (v) { setState(() => _showPdfVisual = v.first); if (!v.first) _ensurePdfText(); },
-          ),
+          child: Row(children: <Widget>[
+            Expanded(child: SegmentedButton<bool>(
+              segments: const <ButtonSegment<bool>>[
+                ButtonSegment(value: true, label: Text('نمایش PDF'), icon: Icon(Icons.picture_as_pdf)),
+                ButtonSegment(value: false, label: Text('متن گفتار'), icon: Icon(Icons.text_fields)),
+              ],
+              selected: <bool>{_showPdfVisual},
+              onSelectionChanged: (v) { setState(() => _showPdfVisual = v.first); if (!v.first) _ensurePdfText(); },
+            )),
+            IconButton(
+              tooltip: 'رمز فایل PDF',
+              onPressed: () async {
+                final pass = await _askPassword();
+                if (pass != null && pass.isNotEmpty && mounted) {
+                  setState(() { _pdfPassword = pass; _error = null; });
+                  if (!_showPdfVisual) await _ensurePdfText();
+                }
+              },
+              icon: const Icon(Icons.lock_open),
+            ),
+          ]),
         ),
         if (_extractingText) const LinearProgressIndicator(),
         Expanded(child: widget.document.extension == 'pdf' && _showPdfVisual
