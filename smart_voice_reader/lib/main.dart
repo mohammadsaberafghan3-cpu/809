@@ -214,19 +214,31 @@ class SpeechController {
         return false;
       }
       try {
-        final voices = await _tts.getVoices;
-        final hasVoice = voices is List && voices.any((v) =>
-          v is Map && (v['name']?.toString() == 'fa-ir-ava-goftari'));
-        if (!hasVoice) {
-          onError?.call('سرویس AvaCore وصل شد، اما صدای fa-ir-ava-goftari را ارائه نکرد. نسخه AvaCore را به‌روز کن.');
+        // AvaCore exposes one Persian voice. Set language first, then voice.
+        final localeResult = await _tts.setLanguage('fa-IR');
+        if (!_isAvailableResult(localeResult) && !await languageAvailable('fa-IR')) {
+          onError?.call('AvaCore به موتور متصل شد، اما زبان fa-IR را قبول نکرد: $localeResult');
           return false;
         }
-        await _tts.setVoice(<String, String>{
+        final voices = await _tts.getVoices;
+        final hasVoice = voices is List && voices.any((v) =>
+          v is Map && v['name']?.toString() == 'fa-ir-ava-goftari');
+        if (!hasVoice) {
+          onError?.call('AvaCore وصل شد، اما صدای fa-ir-ava-goftari در فهرست صداها نیست.');
+          return false;
+        }
+        final voiceResult = await _tts.setVoice(<String, String>{
           'name': 'fa-ir-ava-goftari',
           'locale': 'fa-IR',
         });
+        // Do not call setLanguage after setVoice; Android may reset the voice.
+        if (voiceResult is num && voiceResult < 0) {
+          onError?.call('AvaCore صدای فارسی را رد کرد: $voiceResult');
+          return false;
+        }
+        return true;
       } catch (e) {
-        onError?.call('انتخاب صدای فارسی ناموفق بود: $e');
+        onError?.call('راه‌اندازی صدای فارسی AvaCore ناموفق بود: $e');
         return false;
       }
     } else if (_systemEngine != null && activeEngine != _systemEngine) {
