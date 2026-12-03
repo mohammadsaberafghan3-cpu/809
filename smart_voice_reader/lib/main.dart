@@ -439,6 +439,33 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
     await p.setDouble('reader.fontSize', _fontSize);
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تنظیمات ذخیره شد.')));
   }
+  Future<void> _testPersianVoice() async {
+    setState(() { _busy = true; _diagnostic = 'در حال اتصال به AvaCore و آماده‌سازی صدای فارسی...'; });
+    final tts = FlutterTts();
+    try {
+      await tts.awaitSpeakCompletion(true);
+      await tts.setEngine('com.github.opscalehub.avacore');
+      List<dynamic> voices = <dynamic>[];
+      for (var i = 0; i < 25; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        final found = await tts.getVoices;
+        voices = found is List ? found : <dynamic>[];
+        if (voices.any((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari')) break;
+      }
+      final voice = voices.where((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari').cast<dynamic>().firstOrNull;
+      if (voice == null) throw Exception('صدای fa-ir-ava-goftari در فهرست موتور دیده نشد.');
+      await tts.setVoice(<String, String>{'name': 'fa-ir-ava-goftari', 'locale': 'fa-IR'});
+      final lang = await tts.setLanguage('fa-IR');
+      if (lang is num && lang < 0) throw Exception('AvaCore زبان fa-IR را نپذیرفت: $lang');
+      await tts.setSpeechRate(0.45);
+      final result = await tts.speak('سلام. این یک آزمایش برای بررسی صدای فارسی آواکور است.');
+      if (result != 1) throw Exception('موتور نتیجه پخش موفق برنگرداند: $result');
+      if (mounted) setState(() => _diagnostic = 'آزمایش ارسال شد. اگر صدا را شنیدی، اتصال AvaCore از داخل برنامه درست کار می‌کند.');
+    } catch (e) {
+      if (mounted) setState(() => _diagnostic = 'آزمایش صدای فارسی ناموفق بود: $e');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
   Future<void> _diagnose() async {
     setState(() { _busy = true; _diagnostic = 'در حال بررسی موتورهای گفتار...'; });
     final tts = FlutterTts();
@@ -489,6 +516,8 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
         const Text('عیب‌یابی گفتار', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         OutlinedButton.icon(onPressed: _busy ? null : _diagnose, icon: const Icon(Icons.health_and_safety), label: Text(_busy ? 'در حال بررسی...' : 'بررسی موتورهای گفتار')),
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(onPressed: _busy ? null : _testPersianVoice, icon: const Icon(Icons.record_voice_over), label: const Text('آزمایش مستقیم صدای فارسی')),
         if (_diagnostic.isNotEmpty) Card(child: Padding(padding: const EdgeInsets.all(12), child: SelectableText(_diagnostic, textDirection: TextDirection.ltr))),
         const SizedBox(height: 12),
         const Text('برای فارسی، AvaCore باید نصب و در اندروید فعال باشد. این صفحه وضعیت موتور را گزارش می‌کند؛ نتیجه تشخیص زبان به‌تنهایی تضمین پخش صدا نیست.', style: TextStyle(height: 1.6, color: Colors.black54)),
