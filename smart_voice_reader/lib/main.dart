@@ -217,13 +217,18 @@ class SpeechController {
         final voices = await _tts.getVoices;
         final hasVoice = voices is List && voices.any((v) =>
           v is Map && (v['name']?.toString() == 'fa-ir-ava-goftari'));
-        if (hasVoice) {
-          await _tts.setVoice(<String, String>{
-            'name': 'fa-ir-ava-goftari',
-            'locale': 'fa-IR',
-          });
+        if (!hasVoice) {
+          onError?.call('سرویس AvaCore وصل شد، اما صدای fa-ir-ava-goftari را ارائه نکرد. نسخه AvaCore را به‌روز کن.');
+          return false;
         }
-      } catch (_) {}
+        await _tts.setVoice(<String, String>{
+          'name': 'fa-ir-ava-goftari',
+          'locale': 'fa-IR',
+        });
+      } catch (e) {
+        onError?.call('انتخاب صدای فارسی ناموفق بود: $e');
+        return false;
+      }
     } else if (_systemEngine != null && activeEngine != _systemEngine) {
       if (!await _switchEngine(_systemEngine!)) {
         onError?.call('بازگشت به موتور اصلی گوشی برای این زبان ناموفق بود.');
