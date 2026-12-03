@@ -467,23 +467,43 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
   }
 
   Future<void> _diagnose() async {
-    setState(() { _busy = true; _diagnostic = 'در حال بررسی موتورهای گفتار...'; });
+    setState(() { _busy = true; _diagnostic = 'در حال اتصال جداگانه به موتور فارسی...'; });
     final tts = FlutterTts();
     try {
+      await tts.awaitSpeakCompletion(true);
       final engines = await tts.getEngines;
-      final current = await tts.getDefaultEngine;
-      final voice = await tts.getDefaultVoice;
-      final voices = await tts.getVoices;
-      final languages = await tts.getLanguages;
       final hasAva = engines is List && engines.any((e) => e.toString() == 'com.github.opscalehub.avacore');
-      final avaVoice = voices is List ? voices.where((v) => v is Map && v['name']?.toString().contains('ava') == true).map((v) => v.toString()).join('\n') : 'گزارش نشد';
-      final fa = await tts.isLanguageAvailable('fa-IR');
-      final ar = await tts.isLanguageAvailable('ar-SA');
-      final en = await tts.isLanguageAvailable('en-US');
+      final systemDefault = await tts.getDefaultEngine;
+      if (!hasAva) throw Exception('بسته AvaCore در فهرست سرویس‌های Android دیده نشد.');
+      await tts.setEngine('com.github.opscalehub.avacore');
+      List<dynamic> voices = <dynamic>[];
+      dynamic faStatus;
+      String stage = 'در انتظار اتصال سرویس AvaCore';
+      for (var i = 0; i < 30; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        try {
+          final found = await tts.getVoices;
+          voices = found is List ? found : <dynamic>[];
+          if (voices.any((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari')) {
+            stage = 'صدای فارسی در فهرست AvaCore پیدا شد';
+            break;
+          }
+        } catch (e) { stage = 'خطا هنگام دریافت فهرست صداها: $e'; }
+      }
+      final avaVoice = voices.where((v) => v is Map && v['name']?.toString().contains('ava') == true).map((v) => v.toString()).join('\n');
+      final hasVoice = voices.any((v) => v is Map && v['name']?.toString() == 'fa-ir-ava-goftari');
+      if (hasVoice) {
+        try {
+          await tts.setVoice(<String, String>{'name': 'fa-ir-ava-goftari', 'locale': 'fa-IR'});
+          faStatus = await tts.isLanguageAvailable('fa-IR');
+        } catch (e) { faStatus = 'خطا: $e'; }
+      } else {
+        try { faStatus = await tts.isLanguageAvailable('fa-IR'); } catch (e) { faStatus = 'خطا: $e'; }
+      }
       if (!mounted) return;
-      setState(() => _diagnostic = 'موتور پیش‌فرض گوشی: $current\nصدای پیش‌فرض: $voice\nAvaCore نصب است: ${hasAva ? 'بله' : 'خیر'}\nصدای AvaCore: $avaVoice\nوضعیت fa-IR: $fa\nوضعیت ar-SA: $ar\nوضعیت en-US: $en\nتعداد زبان‌های گزارش‌شده: ${languages is List ? languages.length : 0}');
+      setState(() => _diagnostic = 'موتور پیش‌فرض اندروید: $systemDefault\nAvaCore نصب است: بله\nنتیجه اتصال: $stage\nصدای AvaCore: ${avaVoice.isEmpty ? 'در فهرست دریافت‌شده نیست' : avaVoice}\nصدای fa-ir-ava-goftari: ${hasVoice ? 'شناسایی شد' : 'شناسایی نشد'}\nوضعیت fa-IR در AvaCore: $faStatus\nتعداد صداهای دریافت‌شده از AvaCore: ${voices.length}\n\nتوجه: بررسی قبلی، فهرست صدای موتور پیش‌فرض Google را به‌جای AvaCore می‌خواند؛ این نسخه ابتدا AvaCore را انتخاب می‌کند.');
     } catch (e) {
-      if (mounted) setState(() => _diagnostic = 'بررسی ناموفق بود: $e');
+      if (mounted) setState(() => _diagnostic = 'عیب‌یابی AvaCore ناموفق بود: $e');
     } finally { if (mounted) setState(() => _busy = false); }
   }
   @override
