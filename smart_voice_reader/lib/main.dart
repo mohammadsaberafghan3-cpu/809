@@ -12,7 +12,6 @@ import 'package:xml/xml.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await pdfrxFlutterInitialize();
   runApp(const SmartVoiceReaderApp());
 }
 
@@ -61,6 +60,7 @@ class DocumentImporter {
       case 'txt':
         return ImportedText(utf8.decode(await File(item.path).readAsBytes(), allowMalformed: true).trim());
       case 'pdf':
+        await pdfrxFlutterInitialize();
         final pdf = await PdfDocument.openFile(item.path, passwordProvider: password == null ? null : createSimplePasswordProvider(password));
         try {
           final pages = <String>[];
@@ -148,32 +148,83 @@ class SpeechController {
   static const String _avaCorePackage = 'com.github.opscalehub.avacore';
   bool _engineConfigured = false;
   String? activeEngine;
+  String? _systemEngine;
+  bool _avaCoreInstalled = false;
 
   bool _isAvailableResult(dynamic value) =>
       value == true || (value is num && value >= 0);
 
   Future<void> initialise() async {
     await _tts.awaitSpeakCompletion(true);
-    // Select the engine exactly once per TTS controller. Repeated setEngine()
-    // calls can tear down/rebind Android's TTS service and cause intermittent
-    // one-utterance-only playback on some OEM devices.
     if (!_engineConfigured) {
       try {
+        _systemEngine = await _tts.getDefaultEngine as String?;
         final engines = await _tts.getEngines;
-        final installed = engines is List && engines.any((e) => e.toString() == _avaCorePackage);
-        if (installed) {
-          final current = await _tts.getDefaultEngine;
-          if (current?.toString() != _avaCorePackage) await _tts.setEngine(_avaCorePackage);
-          activeEngine = _avaCorePackage;
-        } else {
-          activeEngine = await _tts.getDefaultEngine as String?;
-        }
-      } catch (_) { activeEngine = null; }
+        _avaCoreInstalled = engines is List && engines.any((e) => e.toString() == _avaCorePackage);
+        activeEngine = _systemEngine;
+      } catch (_) {
+        activeEngine = null;
+      }
       _engineConfigured = true;
     }
     await _tts.setSpeechRate(0.45);
     await _tts.setVolume(1.0);
     await _tts.setPitch(1.0);
+  }
+
+  Future<bool> _switchEngine(String target) async {
+    if (activeEngine == target) return true;
+    try {
+      await _tts.setEngine(target);
+      // Android recreates/rebinds its TextToSpeech service asynchronously.
+      // Wait until the framework reports the requested engine before sending
+      // locale/voice/speak commands to it.
+      for (var attempt = 0; attempt < 30; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        final current = await _tts.getDefaultEngine;
+        if (current?.toString() == target) {
+          activeEngine = target;
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<bool> _prepareLocale(String locale) async {
+    if (locale == 'fa-IR') {
+      if (!_avaCoreInstalled) {
+        onError?.call('AvaCore روی گوشی پیدا نشد. آن را نصب و در تنظیمات گفتار اندروید فعال کن.');
+        return false;
+      }
+      if (!await _switchEngine(_avaCorePackage)) {
+        onError?.call('اتصال به موتور AvaCore برقرار نشد. یک‌بار برنامه را ببند و دوباره باز کن.');
+        return false;
+      }
+      try {
+        final voices = await _tts.getVoices;
+        final hasVoice = voices is List && voices.any((v) =>
+          v is Map && (v['name']?.toString() == 'fa-ir-ava-goftari'));
+        if (hasVoice) {
+          await _tts.setVoice(<String, String>{
+            'name': 'fa-ir-ava-goftari',
+            'locale': 'fa-IR',
+          });
+        }
+      } catch (_) {}
+    } else if (_systemEngine != null && activeEngine != _systemEngine) {
+      if (!await _switchEngine(_systemEngine!)) {
+        onError?.call('بازگشت به موتور اصلی گوشی برای این زبان ناموفق بود.');
+        return false;
+      }
+    }
+    try {
+      final result = await _tts.setLanguage(locale);
+      if (_isAvailableResult(result)) return true;
+      return await languageAvailable(locale);
+    } catch (_) {
+      return await languageAvailable(locale);
+    }
   }
   Future<void> setRate(double rate) => _tts.setSpeechRate(rate);
   Future<bool> languageAvailable(String locale) async {
@@ -184,18 +235,12 @@ class SpeechController {
   }
   Future<void> play(String text, String locale) async {
     await stop();
-    // Do not call setEngine here: it can disconnect the active Android TTS
-    // service between utterances. Engine selection happens once in initialise().
-    dynamic languageResult;
-    try {
-      languageResult = await _tts.setLanguage(locale);
-    } catch (_) {
-      languageResult = null;
-    }
-    if (!_isAvailableResult(languageResult) && !await languageAvailable(locale)) {
+    await initialise();
+    final ready = await _prepareLocale(locale);
+    if (!ready) {
       onError?.call(locale == 'fa-IR'
-          ? 'موتور AvaCore پیدا شد اما زبان فارسی را نپذیرفت. برنامه را ببند و دوباره باز کن؛ اگر مشکل ماند، گزارش سازگاری لازم است.'
-          : 'صدای $locale در موتور گفتار گوشی پیدا نشد. بسته زبان را در تنظیمات Text-to-Speech اندروید نصب کن.');
+          ? 'موتور AvaCore نصب است، اما فعال‌سازی صدای فارسی کامل نشد. از تنظیمات، عیب‌یابی گفتار را اجرا کن.'
+          : 'صدای $locale در موتور اصلی گوشی پیدا نشد. بسته زبان را در تنظیمات Text-to-Speech اندروید نصب کن.');
       return;
     }
     _chunks = splitForSpeech(text);
@@ -434,6 +479,7 @@ class _ReaderPageState extends State<ReaderPage> {
   int _activeChunk = 0;
   List<String> _chunks = <String>[];
   bool _loading = true;
+  bool _extractingText = false;
   bool _showPdfVisual = true;
   String? _pdfPassword;
   @override
@@ -442,6 +488,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _speech.onState = (s) { if (mounted) setState(() => _state = s); };
     _speech.onError = (s) { if (mounted) setState(() => _error = s); };
     _speech.onChunk = (i) { if (mounted) setState(() => _activeChunk = i); };
+    _speech._tts.setErrorHandler((message) { if (mounted) setState(() { _error = 'خطای موتور گفتار: $message'; _state = SpeechState.stopped; }); });
     _load();
   }
   Future<void> _load({String? password}) async {
@@ -452,10 +499,17 @@ class _ReaderPageState extends State<ReaderPage> {
       _locale = prefs.getString('reader.defaultLocale') ?? _locale;
       _rate = prefs.getDouble('reader.rate') ?? _rate;
       _fontSize = prefs.getDouble('reader.fontSize') ?? _fontSize;
-      await _speech.initialise();
-      final result = await DocumentImporter.extract(widget.document, password: password);
-      if (!mounted) return;
-      setState(() { _document = result; _chunks = splitForSpeech(result.text); _loading = false; });
+      if (widget.document.extension == 'pdf') {
+        // Never extract every PDF page while opening the reader. Show the
+        // native PDF view first; text extraction is deferred until the user
+        // asks to read aloud or switches to the text pane.
+        if (!mounted) return;
+        setState(() { _document = const ImportedText(''); _chunks = <String>[]; _loading = false; });
+      } else {
+        final result = await DocumentImporter.extract(widget.document, password: password);
+        if (!mounted) return;
+        setState(() { _document = result; _chunks = splitForSpeech(result.text); _loading = false; });
+      }
     } catch (e) {
       if (!mounted) return;
       if (widget.document.extension == 'pdf' && password == null) {
@@ -474,10 +528,53 @@ class _ReaderPageState extends State<ReaderPage> {
     ));
     controller.dispose(); return value;
   }
+  Future<void> _ensurePdfText() async {
+    if (widget.document.extension != 'pdf' || (_document?.text.isNotEmpty ?? false) || _extractingText) return;
+    setState(() { _extractingText = true; _error = null; });
+    try {
+      var result = await DocumentImporter.extract(widget.document, password: _pdfPassword);
+      if (result.text.isEmpty && _pdfPassword == null) {
+        final pass = await _askPassword();
+        if (pass != null && pass.isNotEmpty) {
+          _pdfPassword = pass;
+          result = await DocumentImporter.extract(widget.document, password: pass);
+        }
+      }
+      if (!mounted) return;
+      setState(() { _document = result; _chunks = splitForSpeech(result.text); });
+      if (result.warning != null) setState(() => _error = result.warning);
+    } catch (e) {
+      if (!mounted) return;
+      if (_pdfPassword == null) {
+        final pass = await _askPassword();
+        if (pass != null && pass.isNotEmpty) {
+          _pdfPassword = pass;
+          try {
+            final result = await DocumentImporter.extract(widget.document, password: pass);
+            if (mounted) setState(() { _document = result; _chunks = splitForSpeech(result.text); });
+          } catch (retryError) {
+            if (mounted) setState(() => _error = 'بازکردن PDF ناموفق بود: $retryError');
+          }
+        } else {
+          setState(() => _error = 'برای این PDF رمز لازم است یا فایل قابل‌خواندن نیست.');
+        }
+      } else {
+        setState(() => _error = 'استخراج متن PDF ناموفق بود: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _extractingText = false);
+    }
+  }
+
   Future<void> _play() async {
+    if (widget.document.extension == 'pdf') await _ensurePdfText();
     final text = _document?.text ?? '';
-    if (text.trim().isEmpty) { setState(() => _error = 'متنی برای خواندن پیدا نشد. اگر PDF اسکن‌شده است، به OCR نیاز دارد.'); return; }
-    await _speech.setRate(_rate); await _speech.play(text,_locale);
+    if (text.trim().isEmpty) {
+      if (mounted && _error == null) setState(() => _error = 'متنی برای خواندن پیدا نشد. اگر PDF اسکن‌شده است، به OCR نیاز دارد.');
+      return;
+    }
+    await _speech.setRate(_rate);
+    await _speech.play(text,_locale);
   }
   Future<void> _changeLocale(String? value) async { if (value == null) return; await _speech.stop(); setState(() => _locale = value); }
   @override
@@ -503,9 +600,10 @@ class _ReaderPageState extends State<ReaderPage> {
               ButtonSegment(value: false, label: Text('متن برای گفتار'), icon: Icon(Icons.text_fields)),
             ],
             selected: <bool>{_showPdfVisual},
-            onSelectionChanged: (v) => setState(() => _showPdfVisual = v.first),
+            onSelectionChanged: (v) { setState(() => _showPdfVisual = v.first); if (!v.first) _ensurePdfText(); },
           ),
         ),
+        if (_extractingText) const LinearProgressIndicator(),
         Expanded(child: widget.document.extension == 'pdf' && _showPdfVisual
           ? PdfViewer.file(widget.document.path, passwordProvider: _pdfPassword == null ? null : createSimplePasswordProvider(_pdfPassword!))
           : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,8,18,24),child: _chunks.isEmpty
