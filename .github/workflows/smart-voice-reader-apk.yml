@@ -63,7 +63,7 @@ jobs:
               text = text.replace("<application", query + "    <application", 1)
           service = '''
               <service android:name="com.oncillaai.tinyava.tts.TinyAvaTtsService"
-                  android:exported="true" android:label="Smart Voice Reader Persian Voice">
+                  android:exported="true" android:permission="android.permission.BIND_TEXT_SERVICE" android:label="Smart Voice Reader Persian Voice">
                   <intent-filter>
                       <action android:name="android.intent.action.TTS_SERVICE" />
                       <category android:name="android.intent.category.DEFAULT" />
