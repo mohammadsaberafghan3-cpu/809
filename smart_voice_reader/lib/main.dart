@@ -163,9 +163,8 @@ class SpeechController {
         final current = await _tts.getDefaultEngine as String?;
         final engines = await _tts.getEngines;
         _embeddedEngineInstalled = engines is List && engines.any((e) => e.toString() == _embeddedEnginePackage);
-        final alternatives = engines is List ? engines.map((e) => e.toString()).where((e) => e != _embeddedEnginePackage).toList() : <String>[];
-        // The user may have set AvaCore as Android's preferred engine.
-        // Keep a separate non-Persian engine for English and Arabic.
+        final alternatives = engines is List ? engines.map((e) => e.toString()).where((e) => e != _embeddedEnginePackage && e != 'com.github.opscalehub.avacore').toList() : <String>[];
+        // Keep a separate system engine for English and Arabic.
         _systemEngine = current != null && current != _embeddedEnginePackage
             ? current
             : (alternatives.isNotEmpty ? alternatives.first : null);
@@ -214,7 +213,7 @@ class SpeechController {
         return false;
       }
       try {
-        // AvaCore exposes one Persian voice. Set language first, then voice.
+        // Set locale first, then explicitly select the bundled neural voice.
         final localeResult = await _tts.setLanguage('fa-IR');
         if (!_isAvailableResult(localeResult) && !await languageAvailable('fa-IR')) {
           onError?.call('موتور داخلی زبان fa-IR را نپذیرفت: $localeResult');
@@ -233,12 +232,12 @@ class SpeechController {
         });
         // Do not call setLanguage after setVoice; Android may reset the voice.
         if (voiceResult is num && voiceResult < 0) {
-          onError?.call('AvaCore صدای فارسی را رد کرد: $voiceResult');
+          onError?.call('موتور داخلی صدای فارسی را رد کرد: $voiceResult');
           return false;
         }
         return true;
       } catch (e) {
-        onError?.call('راه‌اندازی صدای فارسی AvaCore ناموفق بود: $e');
+        onError?.call('راه‌اندازی صدای فارسی داخلی ناموفق بود: $e');
         return false;
       }
     } else if (_systemEngine != null && activeEngine != _systemEngine) {
@@ -472,7 +471,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
       await tts.setSpeechRate(0.45);
       final result = await tts.speak('سلام. این یک آزمایش برای بررسی صدای فارسی آواکور است.');
       if (result != 1) throw Exception('موتور نتیجه پخش موفق برنگرداند: $result');
-      if (mounted) setState(() => _diagnostic = 'آزمایش ارسال شد. اگر صدا را شنیدی، اتصال AvaCore از داخل برنامه درست کار می‌کند.');
+      if (mounted) setState(() => _diagnostic = 'آزمایش ارسال شد. اگر صدا را شنیدی، موتور فارسی داخلی درست کار می‌کند.');
     } catch (e) {
       if (mounted) setState(() => _diagnostic = 'آزمایش صدای فارسی ناموفق بود: $e');
     } finally { if (mounted) setState(() => _busy = false); }
@@ -490,14 +489,14 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
       await tts.setEngine('com.github.opscalehub.avacore');
       List<dynamic> voices = <dynamic>[];
       dynamic faStatus;
-      String stage = 'در انتظار اتصال سرویس AvaCore';
+      String stage = 'در انتظار اتصال سرویس گفتار داخلی';
       for (var i = 0; i < 30; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
         try {
           final found = await tts.getVoices;
           voices = found is List ? found : <dynamic>[];
           if (voices.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local')) {
-            stage = 'صدای فارسی در فهرست AvaCore پیدا شد';
+            stage = 'صدای فارسی داخلی در فهرست پیدا شد';
             break;
           }
         } catch (e) { stage = 'خطا هنگام دریافت فهرست صداها: $e'; }
@@ -513,9 +512,9 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
         try { faStatus = await tts.isLanguageAvailable('fa-IR'); } catch (e) { faStatus = 'خطا: $e'; }
       }
       if (!mounted) return;
-      setState(() => _diagnostic = 'موتور پیش‌فرض اندروید: $systemDefault\nموتور فارسی داخلی نصب است: بله\nنتیجه اتصال: $stage\nصدای موتور داخلی: ${avaVoice.isEmpty ? 'در فهرست دریافت‌شده نیست' : avaVoice}\nصدای fa-IR-parisa-local: ${hasVoice ? 'شناسایی شد' : 'شناسایی نشد'}\nوضعیت fa-IR در AvaCore: $faStatus\nتعداد صداهای دریافت‌شده از AvaCore: ${voices.length}\n\nموتور گفتار فارسی همراه همین برنامه نصب می‌شود و به بسته صوتی گوشی وابسته نیست.');
+      setState(() => _diagnostic = 'موتور پیش‌فرض اندروید: $systemDefault\nموتور فارسی داخلی نصب است: بله\nنتیجه اتصال: $stage\nصدای موتور داخلی: ${avaVoice.isEmpty ? 'در فهرست دریافت‌شده نیست' : avaVoice}\nصدای fa-IR-parisa-local: ${hasVoice ? 'شناسایی شد' : 'شناسایی نشد'}\nوضعیت fa-IR در موتور داخلی: $faStatus\nتعداد صداهای دریافت‌شده از موتور داخلی: ${voices.length}\n\nموتور گفتار فارسی همراه همین برنامه نصب می‌شود و به بسته صوتی گوشی وابسته نیست.');
     } catch (e) {
-      if (mounted) setState(() => _diagnostic = 'عیب‌یابی AvaCore ناموفق بود: $e');
+      if (mounted) setState(() => _diagnostic = 'عیب‌یابی موتور داخلی ناموفق بود: $e');
     } finally { if (mounted) setState(() => _busy = false); }
   }
   @override
