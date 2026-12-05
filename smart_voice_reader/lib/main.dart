@@ -466,10 +466,10 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
         await Future<void>.delayed(const Duration(milliseconds: 250));
         final found = await tts.getVoices;
         voices = found is List ? found : <dynamic>[];
-        if (voices.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local')) break;
+        if (voices.any((v) => v is Map && v['name']?.toString() == _persianVoice)) break;
       }
-      final hasVoice = voices.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local');
-      if (!hasVoice) throw Exception('صدای fa-IR-parisa-local در فهرست موتور دیده نشد.');
+      final hasVoice = voices.any((v) => v is Map && v['name']?.toString() == _persianVoice);
+      if (!hasVoice) throw Exception('صدای انتخاب‌شده در فهرست موتور دیده نشد.');
       final lang = await tts.setLanguage('fa-IR');
       await tts.setVoice(<String, String>{'name': _persianVoice, 'locale': 'fa-IR'});
       if (lang is num && lang < 0) throw Exception('موتور داخلی زبان fa-IR را نپذیرفت: $lang');
@@ -500,7 +500,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
         try {
           final found = await tts.getVoices;
           voices = found is List ? found : <dynamic>[];
-          if (voices.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local')) {
+          if (voices.any((v) => v is Map && (v['name']?.toString() == 'fa-IR-parisa-local' || v['name']?.toString() == 'fa-IR-mana-local'))) {
             stage = 'صدای فارسی داخلی در فهرست پیدا شد';
             break;
           }
@@ -510,7 +510,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
       final hasVoice = voices.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local');
       if (hasVoice) {
         try {
-          await tts.setVoice(<String, String>{'name': 'fa-IR-parisa-local', 'locale': 'fa-IR'});
+          await tts.setVoice(<String, String>{'name': _persianVoice, 'locale': 'fa-IR'});
           faStatus = await tts.isLanguageAvailable('fa-IR');
         } catch (e) { faStatus = 'خطا: $e'; }
       } else {
