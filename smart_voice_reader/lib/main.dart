@@ -455,7 +455,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
     final tts = FlutterTts();
     try {
       await tts.awaitSpeakCompletion(true);
-      await tts.setEngine('com.github.opscalehub.avacore');
+      await tts.setEngine('com.smartvoicereader.smart_voice_reader');
       List<dynamic> voices = <dynamic>[];
       for (var i = 0; i < 25; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -469,7 +469,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
       await tts.setVoice(<String, String>{'name': 'fa-IR-parisa-local', 'locale': 'fa-IR'});
       if (lang is num && lang < 0) throw Exception('موتور داخلی زبان fa-IR را نپذیرفت: $lang');
       await tts.setSpeechRate(0.45);
-      final result = await tts.speak('سلام. این یک آزمایش برای بررسی صدای فارسی آواکور است.');
+      final result = await tts.speak('سلام. این یک آزمایش برای بررسی موتور فارسی داخلی است.');
       if (result != 1) throw Exception('موتور نتیجه پخش موفق برنگرداند: $result');
       if (mounted) setState(() => _diagnostic = 'آزمایش ارسال شد. اگر صدا را شنیدی، موتور فارسی داخلی درست کار می‌کند.');
     } catch (e) {
@@ -483,10 +483,10 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
     try {
       await tts.awaitSpeakCompletion(true);
       final engines = await tts.getEngines;
-      final hasAva = engines is List && engines.any((e) => e.toString() == 'com.github.opscalehub.avacore');
+      final hasAva = engines is List && engines.any((e) => e.toString() == 'com.smartvoicereader.smart_voice_reader');
       final systemDefault = await tts.getDefaultEngine;
       if (!hasAva) throw Exception('موتور فارسی داخلی در فهرست سرویس‌های Android دیده نشد.');
-      await tts.setEngine('com.github.opscalehub.avacore');
+      await tts.setEngine('com.smartvoicereader.smart_voice_reader');
       List<dynamic> voices = <dynamic>[];
       dynamic faStatus;
       String stage = 'در انتظار اتصال سرویس گفتار داخلی';
@@ -501,7 +501,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
           }
         } catch (e) { stage = 'خطا هنگام دریافت فهرست صداها: $e'; }
       }
-      final avaVoice = voices.where((v) => v is Map && v['name']?.toString().contains('ava') == true).map((v) => v.toString()).join('\n');
+      final avaVoice = voices.where((v) => v is Map && v['locale']?.toString().startsWith('fa') == true).map((v) => v.toString()).join('\n');
       final hasVoice = voices.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local');
       if (hasVoice) {
         try {
