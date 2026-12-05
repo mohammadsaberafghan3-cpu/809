@@ -42,24 +42,68 @@ jobs:
         working-directory: smart_voice_reader
         run: rm -f test/widget_test.dart
 
-      - name: Set Android app name and TTS package visibility
+      - name: Configure embedded Persian TTS service and Android dependencies
         working-directory: smart_voice_reader
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           text = manifest.read_text()
           text = text.replace('android:label="smart_voice_reader"', 'android:label="Smart Voice Reader"')
+          text = text.replace('<application', '<application android:name="com.oncillaai.tinyava.TinyAvaApp"', 1)
           query = '''    <queries>
-              <intent>
-                  <action android:name="android.intent.action.TTS_SERVICE" />
-              </intent>
+              <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
           </queries>
           '''
           if "<queries>" not in text:
               text = text.replace("<application", query + "    <application", 1)
+          service = '''
+              <service android:name="com.oncillaai.tinyava.tts.TinyAvaTtsService"
+                  android:exported="true" android:label="Smart Voice Reader Persian Voice">
+                  <intent-filter>
+                      <action android:name="android.intent.action.TTS_SERVICE" />
+                      <category android:name="android.intent.category.DEFAULT" />
+                  </intent-filter>
+                  <meta-data android:name="android.speech.tts" android:resource="@xml/tinyava_tts_engine" />
+              </service>
+              <activity android:name="com.oncillaai.tinyava.tts.CheckVoiceDataActivity" android:exported="true"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar">
+                  <intent-filter><action android:name="android.speech.tts.engine.CHECK_TTS_DATA" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+              </activity>
+              <activity android:name="com.oncillaai.tinyava.tts.GetSampleTextActivity" android:exported="true"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar">
+                  <intent-filter><action android:name="android.speech.tts.engine.GET_SAMPLE_TEXT" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+              </activity>
+          '''
+          if "TinyAvaTtsService" not in text:
+              text = text.replace("</application>", service + "\\n    </application>")
           manifest.write_text(text)
+          gradle = Path("android/app/build.gradle.kts")
+          g = gradle.read_text()
+          if 'onnxruntime-android' not in g:
+              pos = g.rfind("}")
+              g = g[:pos] + '    dependencies {\\n        implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")\\n        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")\\n    }\\n' + g[pos:]
+          gradle.write_text(g)
+          res = Path("android/app/src/main/res/xml")
+          res.mkdir(parents=True, exist_ok=True)
+          (res / "tinyava_tts_engine.xml").write_text('''<?xml version="1.0" encoding="utf-8"?>
+          <tts-engine xmlns:android="http://schemas.android.com/apk/res/android"
+              android:settingsActivity="com.smartvoicereader.smart_voice_reader.MainActivity" />
+          ''')
           PY
+
+      - name: Bundle offline Persian voice models inside the APK
+        working-directory: smart_voice_reader
+        run: |
+          mkdir -p android/app/src/main/assets/models/en
+          base="https://raw.githubusercontent.com/mallahhyari/tiny-ava/main/android-app/app/src/main/assets/models"
+          curl -fL --retry 3 "$base/tiny-ava-v2.onnx" -o android/app/src/main/assets/models/tiny-ava-v2.onnx
+          curl -fL --retry 3 "$base/g2p_encoder.onnx" -o android/app/src/main/assets/models/g2p_encoder.onnx
+          curl -fL --retry 3 "$base/g2p_decoder.onnx" -o android/app/src/main/assets/models/g2p_decoder.onnx
+          curl -fL --retry 3 "$base/en/lexicon_en.tsv" -o android/app/src/main/assets/models/en/lexicon_en.tsv
+          test $(stat -c%s android/app/src/main/assets/models/tiny-ava-v2.onnx) -gt 30000000
+          test $(stat -c%s android/app/src/main/assets/models/g2p_encoder.onnx) -gt 3000000
 
       - name: Install dependencies
         working-directory: smart_voice_reader
