@@ -77,13 +77,17 @@ jobs:
               </activity>
           '''
           if "TinyAvaTtsService" not in text:
-              text = text.replace("</application>", service + "\\n    </application>")
+              text = text.replace("</application>", service + "\n    </application>")
           manifest.write_text(text)
           gradle = Path("android/app/build.gradle.kts")
           g = gradle.read_text()
           if 'onnxruntime-android' not in g:
-              pos = g.rfind("}")
-              g = g[:pos] + '    dependencies {\\n        implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")\\n        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")\\n    }\\n' + g[pos:]
+              idx = g.rfind("dependencies {")
+              if idx >= 0:
+                  end = g.find("}", idx)
+                  g = g[:end] + '\n    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")\n    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")\n' + g[end:]
+              else:
+                  g += '\ndependencies { implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0"); implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0") }\n'
           gradle.write_text(g)
           res = Path("android/app/src/main/res/xml")
           res.mkdir(parents=True, exist_ok=True)
@@ -97,7 +101,7 @@ jobs:
         working-directory: smart_voice_reader
         run: |
           mkdir -p android/app/src/main/assets/models/en
-          base="https://raw.githubusercontent.com/mallahhyari/tiny-ava/main/android-app/app/src/main/assets/models"
+          base="https://raw.githubusercontent.com/mallahyari/tiny-ava/main/android-app/app/src/main/assets/models"
           curl -fL --retry 3 "$base/tiny-ava-v2.onnx" -o android/app/src/main/assets/models/tiny-ava-v2.onnx
           curl -fL --retry 3 "$base/g2p_encoder.onnx" -o android/app/src/main/assets/models/g2p_encoder.onnx
           curl -fL --retry 3 "$base/g2p_decoder.onnx" -o android/app/src/main/assets/models/g2p_decoder.onnx
