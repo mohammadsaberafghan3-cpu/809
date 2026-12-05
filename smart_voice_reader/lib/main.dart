@@ -21,7 +21,14 @@ class SmartVoiceReaderApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Smart Voice Reader',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF087F8C)), scaffoldBackgroundColor: const Color(0xFFF4F7F8)),
+    theme: ThemeData(
+       useMaterial3: true,
+       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF087F8C), surface: const Color(0xFFF7FAFA)),
+       scaffoldBackgroundColor: const Color(0xFFF4F7F8),
+       appBarTheme: const AppBarTheme(backgroundColor: Color(0xFFF4F7F8), surfaceTintColor: Colors.transparent, elevation: 0, centerTitle: false),
+       cardTheme: CardThemeData(color: Colors.white, elevation: 1.5, shadowColor: const Color(0x180B6470), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
+       inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: Colors.white, border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none), contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14)),
+     ),
     home: const LibraryPage(),
   );
 }
@@ -345,6 +352,7 @@ class _LibraryPageState extends State<LibraryPage> {
   final _library = DocumentLibrary();
   List<ReaderDocument> _docs = <ReaderDocument>[];
   bool _loading = true, _importing = false;
+  String _query = '';
   @override
   void initState() { super.initState(); _restore(); }
   Future<void> _restore() async {
@@ -404,19 +412,34 @@ class _LibraryPageState extends State<LibraryPage> {
         ),
         const SizedBox(height: 16),
         FilledButton.icon(onPressed: _importing ? null : _import, icon: _importing ? const SizedBox(width: 18,height: 18,child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.upload_file), label: Text(_importing ? 'در حال وارد کردن...' : 'افزودن کتاب یا فایل'), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54))),
-        const SizedBox(height: 24),
-        Row(children: <Widget>[const Expanded(child: Text('کتابخانه من', style: TextStyle(fontSize: 19,fontWeight: FontWeight.bold))), Text(_docs.length.toString() + ' فایل')]),
+        const SizedBox(height: 18),
+        TextField(
+          textDirection: TextDirection.rtl,
+          onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+          decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'جست‌وجو در کتابخانه'),
+        ),
+        const SizedBox(height: 22),
+        Row(children: <Widget>[const Expanded(child: Text('کتابخانه من', style: TextStyle(fontSize: 20,fontWeight: FontWeight.w800))), Text(_docs.length.toString() + ' فایل', style: const TextStyle(color: Colors.black54))]),
         const SizedBox(height: 10),
         if (_loading) const Center(child: Padding(padding: EdgeInsets.all(28), child: CircularProgressIndicator()))
         else if (_docs.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(24), child: Column(children: <Widget>[Icon(Icons.library_books_outlined,size:42,color:Colors.black38),SizedBox(height:10),Text('هنوز فایلی اضافه نکرده‌ای'),SizedBox(height:6),Text('PDF، EPUB، TXT یا DOCX را از دکمه بالا انتخاب کن.',textAlign:TextAlign.center)])))
-        else ..._docs.map((d) => Card(child: ListTile(
+        else if (_docs.where((d) => d.name.toLowerCase().contains(_query)).isEmpty) const Card(child: Padding(padding: EdgeInsets.all(20), child: Text('فایلی با این نام پیدا نشد.', textAlign: TextAlign.center)))
+        else ..._docs.where((d) => d.name.toLowerCase().contains(_query)).map((d) => Card(child: ListTile(
           onTap: () => _open(d),
           leading: CircleAvatar(backgroundColor: const Color(0xFFE4F1F2), child: Icon(d.extension == 'pdf' ? Icons.picture_as_pdf : d.extension == 'epub' ? Icons.menu_book : Icons.description, color: const Color(0xFF087F8C))),
           title: Text(d.name,maxLines:2,overflow:TextOverflow.ellipsis), subtitle: Text(d.extension.toUpperCase()),
           trailing: PopupMenuButton<String>(onSelected: (v) { if (v == 'delete') _delete(d); }, itemBuilder: (_) => const <PopupMenuEntry<String>>[PopupMenuItem(value:'delete',child:Text('حذف فایل'))]),
         ))),
         const SizedBox(height: 12),
-        const Text('صدای آفلاین هر زبان به وجود موتور گفتار و بسته صدای همان زبان در گوشی بستگی دارد.',style:TextStyle(color:Colors.black54,fontSize:12,height:1.5)),
+        Container(
+           padding: const EdgeInsets.all(14),
+           decoration: BoxDecoration(color: const Color(0xFFE6F2F3), borderRadius: BorderRadius.circular(18)),
+           child: const Row(children: <Widget>[
+             Icon(Icons.offline_bolt, color: Color(0xFF087F8C)),
+             SizedBox(width: 10),
+             Expanded(child: Text('موتور فارسی هوشمند داخل برنامه قرار دارد و برای خواندن فارسی به اینترنت یا موتور گوشی نیاز ندارد.', style: TextStyle(color: Color(0xFF28565B), fontSize: 12, height: 1.6))),
+           ]),
+         ),
       ]),
     ),
   );
