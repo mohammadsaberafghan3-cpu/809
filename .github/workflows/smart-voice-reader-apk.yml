@@ -51,7 +51,10 @@ jobs:
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           text = manifest.read_text()
           text = text.replace('android:label="smart_voice_reader"', 'android:label="Smart Voice Reader"')
-          text = text.replace('<application', '<application android:name="com.oncillaai.tinyava.TinyAvaApp"', 1)
+          if 'android:name="${applicationName}"' in text:
+              text = text.replace('android:name="${applicationName}"', 'android:name="com.oncillaai.tinyava.TinyAvaApp"', 1)
+          elif 'android:name=' not in text[text.find("<application"):text.find(">", text.find("<application"))]:
+              text = text.replace('<application', '<application android:name="com.oncillaai.tinyava.TinyAvaApp"', 1)
           query = '''    <queries>
               <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
           </queries>
