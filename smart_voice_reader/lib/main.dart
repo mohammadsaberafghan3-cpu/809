@@ -191,8 +191,8 @@ class SpeechController {
         final voices = await _tts.getVoices;
         final list = voices is List ? voices : <dynamic>[];
         final ready = target == _embeddedEnginePackage
-            ? list.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local')
-            : list.isNotEmpty && !list.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local');
+            ? list.any((v) => v is Map && (v['name']?.toString() == 'fa-IR-parisa-local' || v['name']?.toString() == 'fa-IR-mana-local'))
+            : list.isNotEmpty && !list.any((v) => v is Map && (v['name']?.toString() == 'fa-IR-parisa-local' || v['name']?.toString() == 'fa-IR-mana-local'));
         if (ready) {
           activeEngine = target;
           return true;
@@ -220,14 +220,16 @@ class SpeechController {
           return false;
         }
         final voices = await _tts.getVoices;
+        final prefs = await SharedPreferences.getInstance();
+        final selectedVoice = prefs.getString('reader.persianVoice') ?? 'fa-IR-parisa-local';
         final hasVoice = voices is List && voices.any((v) =>
-          v is Map && v['name']?.toString() == 'fa-IR-parisa-local');
+          v is Map && v['name']?.toString() == selectedVoice);
         if (!hasVoice) {
           onError?.call('صدای فارسی داخلی در فهرست صداها پیدا نشد.');
           return false;
         }
         final voiceResult = await _tts.setVoice(<String, String>{
-          'name': 'fa-IR-parisa-local',
+          'name': selectedVoice,
           'locale': 'fa-IR',
         });
         // Do not call setLanguage after setVoice; Android may reset the voice.
@@ -430,6 +432,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
   String _locale = 'fa-IR';
   double _rate = 0.45;
   double _fontSize = 18;
+  String _persianVoice = 'fa-IR-parisa-local';
   bool _busy = false;
   String _diagnostic = '';
   @override
@@ -441,6 +444,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
       _locale = p.getString('reader.defaultLocale') ?? 'fa-IR';
       _rate = p.getDouble('reader.rate') ?? 0.45;
       _fontSize = p.getDouble('reader.fontSize') ?? 18;
+      _persianVoice = p.getString('reader.persianVoice') ?? 'fa-IR-parisa-local';
     });
   }
   Future<void> _save() async {
@@ -448,6 +452,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
     await p.setString('reader.defaultLocale', _locale);
     await p.setDouble('reader.rate', _rate);
     await p.setDouble('reader.fontSize', _fontSize);
+    await p.setString('reader.persianVoice', _persianVoice);
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تنظیمات ذخیره شد.')));
   }
   Future<void> _testPersianVoice() async {
@@ -466,7 +471,7 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
       final hasVoice = voices.any((v) => v is Map && v['name']?.toString() == 'fa-IR-parisa-local');
       if (!hasVoice) throw Exception('صدای fa-IR-parisa-local در فهرست موتور دیده نشد.');
       final lang = await tts.setLanguage('fa-IR');
-      await tts.setVoice(<String, String>{'name': 'fa-IR-parisa-local', 'locale': 'fa-IR'});
+      await tts.setVoice(<String, String>{'name': _persianVoice, 'locale': 'fa-IR'});
       if (lang is num && lang < 0) throw Exception('موتور داخلی زبان fa-IR را نپذیرفت: $lang');
       await tts.setSpeechRate(0.45);
       final result = await tts.speak('سلام. این یک آزمایش برای بررسی موتور فارسی داخلی است.');
@@ -534,6 +539,16 @@ class _ReaderSettingsPageState extends State<ReaderSettingsPage> {
             DropdownMenuItem(value: 'en-US', child: Text('English')),
           ],
           onChanged: (v) { if (v != null) setState(() => _locale = v); },
+        ),
+        const SizedBox(height: 14),
+        DropdownButtonFormField<String>(
+          value: _persianVoice,
+          decoration: const InputDecoration(labelText: 'صدای فارسی داخلی', border: OutlineInputBorder()),
+          items: const <DropdownMenuItem<String>>[
+            DropdownMenuItem(value: 'fa-IR-parisa-local', child: Text('پریسا ـ صدای گرم')),
+            DropdownMenuItem(value: 'fa-IR-mana-local', child: Text('مانا ـ صدای طبیعی')),
+          ],
+          onChanged: (v) { if (v != null) setState(() => _persianVoice = v); },
         ),
         const SizedBox(height: 18),
         Text('سرعت گفتار: ${(_rate * 2.5).toStringAsFixed(1)}x'),
