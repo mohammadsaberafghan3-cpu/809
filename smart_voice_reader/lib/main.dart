@@ -397,7 +397,7 @@ class _LibraryPageState extends State<LibraryPage> {
           problems.add(f.name + ': حجم فایل بیشتر از ۵۰۰ مگابایت است');
           continue;
         }
-        final safeName = f.name.replaceAll(RegExp(r'[^\\w.\\- ]'), '_');
+        final safeName = f.name.replaceAll(RegExp(r'[^\w.\- ]'), '_');
         final destination = File('${dir.path}/${DateTime.now().microsecondsSinceEpoch}_$safeName');
         // Stream the copy so large books are not loaded into RAM.
         await source.openRead().pipe(destination.openWrite());
