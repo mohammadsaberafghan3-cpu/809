@@ -359,30 +359,100 @@ class _LibraryPageState extends State<LibraryPage> {
     final docs = await _library.load();
     if (!mounted) return;
     setState(() { _docs = docs; _loading = false; });
+    // Android may recreate the activity while the system file picker is open.
+    // Recover the selected file instead of losing the import operation.
+    await _recoverLostImport();
   }
-  void _message(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+  void _message(String s) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 5)));
+  }
+  Future<int> _copyPickedFiles(List<PlatformFile> files) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final added = <ReaderDocument>[];
+    final problems = <String>[];
+    for (final f in files) {
+      try {
+        final ext = (f.extension ?? '').toLowerCase();
+        if (!<String>{'pdf','epub','txt','docx'}.contains(ext)) {
+          problems.add(f.name + ': قالب پشتیبانی نمی‌شود');
+          continue;
+        }
+        final sourcePath = f.path;
+        if (sourcePath == null) {
+          problems.add(f.name + ': مسیر فایل در دسترس نیست');
+          continue;
+        }
+        final source = File(sourcePath);
+        if (!await source.exists()) {
+          problems.add(f.name + ': فایل موقت پیدا نشد');
+          continue;
+        }
+        final length = await source.length();
+        if (length <= 0) {
+          problems.add(f.name + ': فایل خالی است');
+          continue;
+        }
+        if (length > 500 * 1024 * 1024) {
+          problems.add(f.name + ': حجم فایل بیشتر از ۵۰۰ مگابایت است');
+          continue;
+        }
+        final safeName = f.name.replaceAll(RegExp(r'[^\\w.\\- ]'), '_');
+        final destination = File('${dir.path}/${DateTime.now().microsecondsSinceEpoch}_$safeName');
+        // Stream the copy so large books are not loaded into RAM.
+        await source.openRead().pipe(destination.openWrite());
+        if (!await destination.exists() || await destination.length() != length) {
+          try { await destination.delete(); } catch (_) {}
+          problems.add(f.name + ': کپی فایل کامل نشد');
+          continue;
+        }
+        added.add(ReaderDocument(f.name, destination.path, ext, DateTime.now()));
+      } catch (e) {
+        problems.add(f.name + ': $e');
+      }
+    }
+    if (added.isNotEmpty && mounted) {
+      final next = <ReaderDocument>[...added, ..._docs];
+      await _library.save(next);
+      if (!mounted) return added.length;
+      setState(() => _docs = next);
+    }
+    if (problems.isNotEmpty) _message('برخی فایل‌ها وارد نشدند: ' + problems.take(2).join('؛ '));
+    return added.length;
+  }
+  Future<void> _recoverLostImport() async {
+    try {
+      final lost = await FilePicker.platform.retrieveLostData();
+      if (lost.isEmpty || lost.files == null || lost.files!.isEmpty || !mounted) return;
+      setState(() => _importing = true);
+      final count = await _copyPickedFiles(lost.files!);
+      if (count > 0) _message('$count فایل بازیابی و اضافه شد.');
+    } catch (_) {
+      // A missing lost-data result is harmless; normal import remains available.
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
   Future<void> _import() async {
     if (_importing) return;
     setState(() => _importing = true);
     try {
-      final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: <String>['pdf','epub','txt','docx'], allowMultiple: true);
-      if (picked == null) return;
-      final dir = await getApplicationDocumentsDirectory();
-      final added = <ReaderDocument>[];
-      for (final f in picked.files) {
-        if (f.path == null) continue;
-        final ext = f.extension?.toLowerCase() ?? '';
-        if (!<String>{'pdf','epub','txt','docx'}.contains(ext)) continue;
-        final filename = DateTime.now().microsecondsSinceEpoch.toString() + '_' + f.name.replaceAll(RegExp(r'[^\w.\- ]'), '_');
-        final copy = await File(f.path!).copy(dir.path + '/' + filename);
-        added.add(ReaderDocument(f.name, copy.path, ext, DateTime.now()));
-      }
-      if (!mounted) return;
-      setState(() => _docs = <ReaderDocument>[...added, ..._docs]);
-      await _library.save(_docs);
-      if (added.isNotEmpty) _message(added.length.toString() + ' فایل اضافه شد.');
-    } catch (e) { _message('وارد کردن فایل ناموفق بود: $e'); }
-    finally { if (mounted) setState(() => _importing = false); }
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: <String>['pdf','epub','txt','docx'],
+        allowMultiple: true,
+        withData: false,
+        lockParentWindow: true,
+      );
+      if (picked == null || !mounted) return;
+      final count = await _copyPickedFiles(picked.files);
+      if (count > 0) _message('$count فایل با موفقیت اضافه شد.');
+      else if (picked.files.isNotEmpty) _message('هیچ فایلی وارد نشد؛ قالب یا دسترسی فایل را بررسی کن.');
+    } catch (e) {
+      _message('واردکردن فایل با خطا روبه‌رو شد: $e');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
   }
   Future<void> _delete(ReaderDocument d) async {
     setState(() => _docs.remove(d)); await _library.save(_docs);
