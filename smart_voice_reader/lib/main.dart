@@ -359,9 +359,6 @@ class _LibraryPageState extends State<LibraryPage> {
     final docs = await _library.load();
     if (!mounted) return;
     setState(() { _docs = docs; _loading = false; });
-    // Android may recreate the activity while the system file picker is open.
-    // Recover the selected file instead of losing the import operation.
-    await _recoverLostImport();
   }
   void _message(String s) {
     if (!mounted) return;
@@ -419,19 +416,6 @@ class _LibraryPageState extends State<LibraryPage> {
     }
     if (problems.isNotEmpty) _message('برخی فایل‌ها وارد نشدند: ' + problems.take(2).join('؛ '));
     return added.length;
-  }
-  Future<void> _recoverLostImport() async {
-    try {
-      final lost = await FilePicker.platform.retrieveLostData();
-      if (lost.isEmpty || lost.files == null || lost.files!.isEmpty || !mounted) return;
-      setState(() => _importing = true);
-      final count = await _copyPickedFiles(lost.files!);
-      if (count > 0) _message('$count فایل بازیابی و اضافه شد.');
-    } catch (_) {
-      // A missing lost-data result is harmless; normal import remains available.
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
   }
   Future<void> _import() async {
     if (_importing) return;
