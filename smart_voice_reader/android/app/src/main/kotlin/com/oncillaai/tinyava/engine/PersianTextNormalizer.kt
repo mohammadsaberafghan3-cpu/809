@@ -259,6 +259,46 @@ object PersianTextNormalizer {
         return if (last in ".!؟?…،,;؛:") s else "$s."
     }
 
+    private fun splitForG2p(text: String, maxUtf8Bytes: Int): List<String> {
+        val result = mutableListOf<String>()
+        val pending = StringBuilder()
+        fun flush() {
+            val value = pending.toString().trim()
+            if (value.isNotEmpty()) result.add(value)
+            pending.setLength(0)
+        }
+        for (word in text.split(Regex("\\s+"))) {
+            if (word.isBlank()) continue
+            val candidate = if (pending.isEmpty()) word else pending.toString() + " " + word
+            if (candidate.toByteArray(Charsets.UTF_8).size <= maxUtf8Bytes) {
+                if (pending.isNotEmpty()) pending.append(' ')
+                pending.append(word)
+                continue
+            }
+            flush()
+            if (word.toByteArray(Charsets.UTF_8).size <= maxUtf8Bytes) {
+                pending.append(word)
+            } else {
+                // Extremely long unbroken tokens: split only at Unicode code-point boundaries.
+                var piece = StringBuilder()
+                var bytes = 0
+                for (ch in word) {
+                    val n = ch.toString().toByteArray(Charsets.UTF_8).size
+                    if (bytes + n > maxUtf8Bytes && piece.isNotEmpty()) {
+                        result.add(piece.toString())
+                        piece = StringBuilder()
+                        bytes = 0
+                    }
+                    piece.append(ch)
+                    bytes += n
+                }
+                if (piece.isNotEmpty()) result.add(piece.toString())
+            }
+        }
+        flush()
+        return result
+    }
+
     fun splitSentences(text: String): List<String> {
         if (text == "\u200c") return listOf(text)
         val trimmedInput = text.trim()
@@ -273,19 +313,10 @@ object PersianTextNormalizer {
         for (part in raw) {
             val trimmed = part.trim()
             if (trimmed.none { it.isLetterOrDigit() }) continue
-            if (trimmed.length <= 180) {
-                out.add(trimmed)
-            } else {
-                val clauses = trimmed.split(Regex("(?<=[،,؛;:—])\\s+")).filter { it.isNotBlank() }
-                if (clauses.size > 1) {
-                    out.addAll(clauses)
-                } else {
-                    val words = trimmed.split(" ")
-                    val half = (words.size + 1) / 2
-                    out.add(words.take(half).joinToString(" "))
-                    out.add(words.drop(half).joinToString(" "))
-                }
-            }
+            // The ByT5 G2P encoder consumes UTF-8 bytes, not Kotlin characters.
+            // 180 Persian characters can exceed 300 bytes and overflow its trained input window.
+            // Keep every clause below 192 UTF-8 bytes, preserving whole words whenever possible.
+            out.addAll(splitForG2p(trimmed, 192))
         }
         return out
     }
