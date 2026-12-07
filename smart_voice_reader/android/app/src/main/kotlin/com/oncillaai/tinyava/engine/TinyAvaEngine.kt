@@ -64,10 +64,11 @@ class TinyAvaEngine private constructor(private val appContext: Context) {
             val env = OrtEnvironment.getEnvironment()
             ortEnv = env
             val opts = OrtSession.SessionOptions().apply {
-                val cores = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-                setIntraOpNumThreads(cores)
+                // Keep inference bounded for mid-range Samsung devices; large thread pools
+                // can multiply ONNX working memory and trigger Android low-memory process kills.
+                setIntraOpNumThreads(2)
                 setInterOpNumThreads(1)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
             }
             val modelDir = ensureModelsOnDisk()
             g2pEncoder = env.createSession(File(modelDir, "g2p_encoder.onnx").absolutePath, opts)
